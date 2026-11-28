@@ -14,7 +14,7 @@
     ['Desmaio, tontura e fraqueza', /desmaio|tontura|fraqueza/, 27, 'Avaliar pressão arterial, glicemia, anemia, hidratação e circunstâncias do episódio. Orientar mudanças lentas de posição e decúbito lateral esquerdo se sintomática.'],
     ['Sonolência', /sonolencia/, 28, 'Revisar repouso, rotina e fatores emocionais. Orientar atividade física e técnicas de relaxamento conforme avaliação.'],
     ['Insônia', /insonia|dificuldade (?:para|de) dormir/, 28, 'Investigar estresse, posição para dormir e desconfortos. Orientar higiene do sono, relaxamento e evitar telas antes de dormir.'],
-    ['Queixas urinárias ou ITU', /disuria|\bitu\b|infeccao urinaria|bacteriuria|urocultura positiva|queixa urinaria|urgencia miccional|nicturia/, 30,
+    ['Queixas urinárias ou ITU na gestação', /disuria|\bitu\b|infeccao urinaria|bacteriuria|urocultura positiva|queixa urinaria|urgencia miccional|nicturia/, 30,
       'Diferenciar frequência urinária isolada, bacteriúria assintomática e sintomas de ITU. Em caso de disúria, colher urocultura antes do antibiótico se possível. Febre, dor lombar com sintomas urinários ou suspeita de pielonefrite requerem avaliação imediata.',
       (ig, text) => {
         if (/bacteriuria assintomatica|urocultura positiva/.test(text) && !/disuria|sintomas urinarios/.test(text)) return 'Na bacteriúria assintomática confirmada, escolher antibiótico pelo antibiograma e repetir a urocultura após o tratamento. A duração depende do esquema escolhido.';

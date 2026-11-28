@@ -216,7 +216,7 @@
       'pirose ou azia':'pirose e azia',
       'dor abdominal ou colicas':'dor abdominal e colicas',
       'constipacao ou flatulencia':'constipacao e flatulencia',
-      'queixa urinaria':'queixas urinarias ou itu'
+      'queixa urinaria':'queixas urinarias ou itu na gestacao'
     };
     for(const [index,item] of items.entries()){
       if(item.prenatal2026){
