@@ -2,11 +2,19 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.ExamesRegras=api;})(typeof window==='undefined'?globalThis:window,()=>{
   'use strict';
   const sources={demanda:{name:'Demanda Espontânea de Toledo (2026)',url:'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2026-06/protocolo_avaliacao_e_manejo_da_demanda_espontanea_aps_2026.pdf'},pn:{name:'Pré-natal Toledo, 4ª edição (2021)',url:'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2022-08/protocolo_pre-natal_alteracao_2021_versao_final-2_pdf.pdf'},smu:{name:'Saúde da Mulher Toledo (2026)',url:'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2026-09/protocolo_municipal_de_enf_cuidado_em_saude_da_mulher_2026.pdf'},dm:{name:'Fluxograma municipal de diabetes na gestação',url:'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2022-08/fluxograma_diabetes_na_gestacao_1-1.pdf'}};
-  const ref=(key,page)=>({...sources[key],page,url:sources[key].url+'#page='+(key==='smu'?page+2:page)});
+  sources.pn2026={name:'Pré-natal de Toledo · 5ª edição (2026)',url:'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2026-11/protocolo_pre_natal_final_assinado.pdf'};
+  const ref=(key,page)=>({...sources[key],page,url:sources[key].url+'#page='+(key==='smu'||key==='pn2026'?page+2:page)});
   const catalog={
     hemograma:['Hemograma completo','Sangue'],abo:['Tipagem sanguínea ABO e fator Rh','Sangue'],coombs:['Coombs indireto (TIA)','Sangue'],eletro:['Eletroforese de hemoglobina — Teste da Mãezinha','Sangue'],glicose:['Glicemia de jejum','Sangue'],totg:['TOTG 75 g — jejum, 1 h e 2 h','Sangue'],toxo:['Toxoplasmose IgG e IgM','Sangue'],avidez:['Avidez de IgG para toxoplasmose','Sangue'],tsh:['TSH','Sangue'],vdrl:['VDRL quantitativo','Sangue'],beta:['β-hCG','Sangue'],tig:['Teste imunológico de gravidez (TIG)','Testes / outros'],hiv:['Teste rápido HIV','Testes / outros'],sifilis:['Teste rápido sífilis','Testes / outros'],hbsag:['Teste rápido hepatite B (HBsAg)','Testes / outros'],hcv:['Teste rápido hepatite C (anti-HCV)','Testes / outros'],eas:['Urina tipo I (EAS)','Urina'],cultura:['Urocultura','Urina'],atb:['Antibiograma, conforme isolamento na urocultura','Urina'],epf:['Parasitológico de fezes','Testes / outros'],gbs:['Pesquisa de Streptococcus do grupo B — swab','Testes / outros'],cito:['Citopatológico do colo uterino, se rastreamento indicado','Testes / outros'],fresco:['Exame a fresco da secreção vaginal','Testes / outros'],gram:['Gram da secreção vaginal','Testes / outros'],us1:['USG obstétrica do 1º trimestre — TN e osso nasal','Imagem'],us2:['USG obstétrica morfológica e avaliação do colo uterino','Imagem'],us3:['USG obstétrica do 3º trimestre','Imagem'],usData:['USG endovaginal para datação, DUM desconhecida','Imagem'],usDiu:['USG transvaginal — análise de controle de DIU','Imagem'],usDm:['USG obstétrica para acompanhamento do diabetes','Imagem'],doppler:['Doppler de artérias uterinas e umbilicais','Imagem'],eco:['Ecocardiograma fetal','Imagem'],ctg:['Cardiotocografia','Testes / outros']
   };
   const kits=[{id:'parasitoses',name:'Parasitoses intestinais'},{id:'ist-lesoes',name:'Herpes genital — rastreio de IST'},{id:'pn1',name:'Pré-natal — 1º trimestre / abertura'},{id:'pn2',name:'Pré-natal — 2º trimestre'},{id:'pn3',name:'Pré-natal — 3º trimestre'},{id:'itu',name:'Suspeita de ITU / queixas urinárias'},{id:'gestacao',name:'Investigação de gestação'},{id:'corrimento',name:'Corrimento — dúvida diagnóstica / persistência'},{id:'contracepcao',name:'Anticoncepção — exames quando indicados'},{id:'diu',name:'DIU — avaliação e controle de posição'},{id:'sifilis',name:'Sífilis reagente — VDRL / seguimento'},{id:'dmgest',name:'Diabetes na gestação — cuidado compartilhado'}];
+  catalog.htlv=['Pesquisa de anticorpos anti-HTLV-1/2 (0202030318)','Sangue'];
+  catalog.us2m=['USG obstétrica morfológica do 2º trimestre','Imagem'];
+  catalog.usColo=['USG transvaginal para medida do colo uterino','Imagem'];
+  for(const trimester of [1,2,3]){
+    kits.find(k=>k.id==='pn'+trimester).name+=' · 4ª edição';
+    kits.push({id:'pn'+trimester+'-2026',name:'Pré-natal — '+trimester+'º trimestre · 2026'});
+  }
   const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   function suggests(text,ctx={}){
     const clauses=norm(text).split(/[.;!?\n]+/).map(s=>s.split(/\b(?:nega|sem|nao|historico|antecedente|orientad\w*)\b/)[0]);
@@ -17,6 +25,8 @@
     return [...new Set(found)];
   }
   function build(id,c={}){
+    const updated=/^pn[123]-2026$/.test(id);
+    if(updated)return build2026(id,c);
     const items=[],notes=[],pending=[],pn=id.startsWith('pn'),ig=Number.isFinite(c.ig)&&c.ig>=0&&c.ig<=43?c.ig:null;
     const source=pn?ref('pn',29):ref('smu',id==='itu'?36:id==='corrimento'?15:id==='sifilis'?19:58);
     const add=(exam,when='',eligible=true,selected=eligible,src=source)=>{const [name,group]=catalog[exam];items.push({id:exam,name,group,when,eligible,selected:selected&&eligible,source:src});};
@@ -99,6 +109,28 @@
     for(const item of items)if(windows[item.id])item.window=windows[item.id];
     if(pending.length)items.forEach(i=>{i.eligible=false;i.selected=false;});
     return {id,name:kits.find(k=>k.id===id)?.name||'Kit',items,notes,pending};
+  }
+  function build2026(id,context){
+    const trimester=id.slice(0,3),base=build(trimester,context),ig=context.ig;
+    const windowItem=(exam,when,start,end,selected=true)=>{
+      const [name,group]=catalog[exam],eligible=Number.isFinite(ig)&&ig>=0&&ig<=end&&!base.pending.length;
+      return {id:exam,name,group,when,eligible,selected:eligible&&selected,source:ref('pn2026',47),window:[start,end]};
+    };
+    const pages={hiv:44,sifilis:44,hbsag:44,hcv:44,abo:44,vdrl:44,eletro:45,coombs:45,hemograma:45,eas:45,cultura:45,
+      glicose:46,totg:46,toxo:46,avidez:46,tsh:46,epf:46,gbs:46,us1:47,usData:47};
+    const items=base.items.filter(row=>!['us2','us3','cito'].includes(row.id)&&(trimester==='pn1'||row.id!=='glicose'))
+      .map(row=>({...row,source:ref('pn2026',pages[row.id]||44)}));
+    if(trimester==='pn1'){
+      const [name,group]=catalog.htlv;
+      const eligible=Number.isFinite(ig)&&ig>=0&&ig<14&&!base.pending.length;
+      items.push({id:'htlv',name,group,when:'Triagem de todas as gestantes no 1º trimestre. Conferir pedido ou resultado anterior.',eligible,selected:eligible,source:ref('pn2026',57),window:[0,13+6/7]});
+    }
+    if(trimester==='pn2'){
+      items.push(windowItem('us2m','Preferencialmente de 20 a 24 semanas. Informar IG e data-alvo.',20,24));
+      items.push({...windowItem('usColo','Entre 16 e 24 semanas. Pedido distinto para medida do colo. A p. 48 traz a orientação de solicitação obrigatória e cita a Deliberação 030/2026.',16,24),source:ref('pn2026',48)});
+    }
+    if(trimester==='pn3')items.push(windowItem('us3','Preferencialmente de 32 a 36 semanas. A edição de 2026 descreve o exame como não obrigatório.',32,36,false));
+    return {id,name:kits.find(row=>row.id===id).name,items,notes:[base.notes[0],'Quadro 7 e fluxograma 16 da 5ª edição. Confira a idade gestacional, resultados e pedidos prévios antes de confirmar.'],pending:base.pending};
   }
   return {catalog,kits,sources,build,suggests};
 });

@@ -18,6 +18,18 @@ test('Diabetes diagnosticado não recebe rastreamento repetido; dado ausente nã
  assert.deepEqual(selected('dmgest',{...pregnancy,ig:26,diabetes:'Sim'}),[]);
  assert.ok(selected('dmgest',{...pregnancy,ig:26,diabetes:'Sim',compartilhado:'Sim'}).includes('eco'));
 });
+test('5ª edição tem HTLV, dois pedidos de imagem no 2º trimestre e ultrassom opcional no 3º',()=>{
+ assert.ok(selected('pn1-2026',pregnancy).includes('htlv'));
+ assert.ok(!selected('pn1',pregnancy).includes('htlv'));
+ const second=R.build('pn2-2026',{...pregnancy,ig:16}).items;
+ assert.deepEqual(second.find(i=>i.id==='usColo').window,[16,24]);
+ assert.deepEqual(second.find(i=>i.id==='us2m').window,[20,24]);
+ assert.ok(!second.some(i=>['glicose','cito','us2'].includes(i.id)));
+ assert.ok(!selected('pn2-2026',{...pregnancy,ig:25}).includes('usColo'));
+ const third=R.build('pn3-2026',{...pregnancy,ig:32}).items.find(i=>i.id==='us3');
+ assert.equal(third.selected,false);assert.equal(third.eligible,true);assert.deepEqual(third.window,[32,36]);
+ assert.deepEqual(selected('pn1-2026',{...pregnancy,gestante:'Não'}),[]);
+});
 test('Toxoplasmose imune e Coombs positivo não entram em repetição automática',()=>{
  for(const kit of ['pn1','pn2','pn3']){const ids=selected(kit,{...pregnancy,ig:26,toxo:'imune',coombs:'positivo'});assert.ok(!ids.includes('toxo'));assert.ok(!ids.includes('coombs'));}
  assert.ok(!selected('pn2',{...pregnancy,ig:22}).includes('coombs'));

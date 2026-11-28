@@ -77,10 +77,20 @@
   function selected(p){return cart(p).filter(x=>x.status==='solicitar');}
   function kit(p,id,quiet=false){
     const b=R.build(id,context(p));el(p,'kit').value=id;
-    const old=cart(p),c=context(p);
+    const current=cart(p),c=context(p),updated=/^pn[123]-2026$/.test(id);
+    const equivalent=/^pn[123](?:-2026)?$/.test(id)?id.endsWith('-2026')?id.slice(0,3):id+'-2026':'';
+    const other=current.filter(row=>row.kit===equivalent);
+    const old=current.filter(row=>row.kit!==equivalent);
+    const history=updated?window.Prenatal2026?.requested(p,Number(id[2])):null;
     for(const item of b.items){
       const previous=old.find(row=>row.id===item.id);
-      if(!previous){old.push({...item,kit:id,status:item.selected?'solicitar':'revisar',date:targetDate(c,item),note:'',ciap:''});continue;}
+      if(!previous){
+        const oldDecision=other.find(row=>row.id===item.id&&['feito','dispensado'].includes(row.status));
+        const known=history?.get(item.id);
+        old.push({...item,kit:id,status:oldDecision?.status||(known?'feito':item.selected?'solicitar':'revisar'),
+          date:targetDate(c,item),note:oldDecision?.note||known||'',ciap:oldDecision?.ciap||'',edited:!!oldDecision||!!known});
+        continue;
+      }
       if(previous.kit!==id||previous.edited)continue;
       Object.assign(previous,item,{status:item.selected?'solicitar':'revisar',date:targetDate(c,item)});
     }
@@ -121,6 +131,7 @@
     if(!el(p,'painel'))return;const c=context(p),rule=ruleLookup(c),id=v(p,'kit'),b=id?R.build(id,c):null;
     el(p,'sugestoes').innerHTML=R.suggests(complaint(p),c).map(k=>`<button class="btn btn-s" type="button" data-ex-suggest="${k}">${esc(R.kits.find(x=>x.id===k).name)}</button>`).join('')||'<span>Nenhum kit sugerido pela queixa atual. Você pode escolher abaixo.</span>';
     const keys=new Set(['ist-lesoes','parasitoses'].includes(id)?['alerta']:['scope','gestante','alerta',...(id.startsWith('pn')?['diabetes','rh','coombs','toxo','totg','sifilis','dumDesconhecida','cito','ig']:id==='itu'&&c.gestante!=='Sim'?['ituSimples','ituCultura']:id==='dmgest'?['diabetes','compartilhado','ig']:id==='corrimento'?['duvida']:id==='contracepcao'?['cito']:id==='sifilis'?['sifilis']:[])]);
+    if(id.endsWith('-2026'))keys.delete('cito');
     el(p,'painel').querySelectorAll('[data-exctx]').forEach(e=>{e.hidden=!keys.has(e.dataset.exctx)||e.dataset.exctx==='gestante'&&c.nativePregnancy||['pna','pnc'].includes(p)&&['scope','gestante','ig'].includes(e.dataset.exctx)||['smu','prev','puerp'].includes(p)&&e.dataset.exctx==='scope'||p==='smu'&&e.dataset.exctx==='gestante';});
     el(p,'contexto-info').textContent=`${c.gestante==='Sim'?'Gestação confirmada neste atendimento. ':''}${Number.isFinite(c.ig)?'IG: '+c.ig.toFixed(1)+' semanas. ':''}${c.diabetes==='Sim'?'Diabetes diagnosticado: rastreamento por TOTG/glicemia não será incluído.':''}`;
     el(p,'notas').innerHTML=b?[...b.pending,...b.notes].map(n=>`<p>${esc(n)}</p>`).join(''):'';

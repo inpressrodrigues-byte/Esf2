@@ -11,6 +11,7 @@
     const page=document.getElementById('pg-'+cfg.page);window.ESFUsability?.beforeRestore(page);window.ESFCiap?.restore(cfg.prefix,[]);
     page?.querySelectorAll('.ux-draft-prompt').forEach(e=>e.remove());
    }
+   window.Prenatal2026?.clear();
    ATENDIMENTO_EM_EDICAO=null;window.ProntuarioAPS?.limpar();limparCadastroTerritorial();
    document.querySelectorAll('.edit-modal.open').forEach(e=>e.classList.remove('open'));
    for(const id of ['pac-lista','hist-lista','rel-conteudo','terr-lista','ind-ciap'])document.getElementById(id)?.replaceChildren();

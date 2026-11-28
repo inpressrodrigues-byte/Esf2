@@ -29,6 +29,65 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
    if(p==='pna')await page.locator('[aria-controls="pna-5"]').click();
    await page.getByText(/Autodeclaração parda, isoladamente/).filter({visible:true}).waitFor();
  }
+ await page.evaluate(()=>{go('pn-abertura');restaurarDadosModulo('pna',{'pna-raca':'Parda','pna-idade':'28','pna-med':'Medicação legada'});});
+ await page.locator('[aria-controls="pna-5"]').click();
+ await page.getByText('Marcar critérios encontrados').filter({visible:true}).click();
+ await page.getByRole('checkbox',{name:'Revisei os critérios de 2026 para esta consulta'}).check();
+ await page.locator('#pna-pn26-risk-result').getByText(/5ª edição · Habitual/).waitFor();
+ assert.match(await page.locator('#pna-pn26-risk-result').innerText(),/4ª edição \(automático\) · Intermediário/);
+ await page.locator('#pna-pn26-risco-confirmado').selectOption('habitual');
+ await page.getByText('Conferir e confirmar fatores do Anexo 8').click();
+ await page.locator('#pna-pn26-pe-has').check();
+ await page.locator('#pna-pn26-pe-result').getByText(/Critérios atingidos/).waitFor();
+ await page.locator('[aria-controls="pna-3"]').click();
+ await page.locator('#pna-familiares-list').getByRole('checkbox',{name:'HAS',exact:true}).check();
+ await page.getByLabel('Familiar que teve HAS').fill('Mãe');
+ await page.locator('#pna-3').getByRole('button',{name:'Adicionar medicamento'}).click();
+ const med=page.locator('#pna-3 .pn-med-row');
+ await med.getByLabel('Nome do medicamento').fill('Medicamento de teste');
+ await med.getByLabel('Concentração').fill('50');
+ await med.getByLabel('Unidade').selectOption('mcg');
+ await med.getByLabel('Meio-dia / tarde').fill('1');
+ await med.getByLabel('Noite').fill('1');
+ await page.locator('#pna-3 .pn-2026 summary').getByText('1º trimestre',{exact:true}).click();
+ await page.locator('#pna-pn26-edu-1-0').check();
+ await page.evaluate(()=>gerarSoapAutomatoPna());
+ assert.match(await page.locator('#pna-s').inputValue(),/Medicamento de teste · 50 mcg · 2×\/dia · 0-1-1/);
+ assert.match(await page.locator('#pna-s').inputValue(),/HAS — Mãe/);
+ assert.match(await page.locator('#pna-s').inputValue(),/Medicação legada/);
+ assert.match(await page.locator('#pna-soap-p').inputValue(),/Orientações realizadas nesta consulta.*2026[\s\S]*Mudanças do corpo/);
+ assert.match(await page.locator('#pna-a-soap').inputValue(),/confirmada pelo profissional \(protocolo de 2026\): Habitual/);
+ assert.doesNotMatch(await page.locator('#pna-a-soap').inputValue(),/Gestante negra \(parda\)/);
+ await page.evaluate(()=>{const saved=coletarDadosModulo('pna');restaurarDadosModulo('pna',saved);});
+ assert.equal(await med.getByLabel('Nome do medicamento').inputValue(),'Medicamento de teste');
+ assert.equal(await page.getByLabel('Familiar que teve HAS').inputValue(),'Mãe');
+ await page.evaluate(()=>quickLimpar());
+ assert.equal(await med.count(),0);
+ assert.equal(await page.evaluate(()=>Prenatal2026.educationSoap('pna')),'');
+ await page.evaluate(()=>{
+   const cpf='00000000023',dum='2026-06-01';
+   CURRENT_USER_PROFILE={nome:'Equipe fictícia',unidade:'UBS fictícia'};
+   salvarAtendimentos([
+     {id:'pn-ref',tipo:'Abertura PN',cpf,unidade:'UBS fictícia',data:'2026-07-01',dados:{'pna-dum':dum,'pna-maternidade':'Maternidade fictícia','pna-pn26-edu-1-0':{checked:true},
+       'pna-pn26-risco-confirmado':'habitual','pna-exkit-order':JSON.stringify({ig:30,confirmedAt:'2026-07-01',items:[{id:'htlv',name:'HTLV fictício',kit:'pn1-2026',status:'solicitar'}]})}},
+     {id:'pn-distinto',tipo:'Abertura PN',cpf,unidade:'UBS fictícia',data:'2026-08-01',dados:{'pna-dum':'2026-07-01','pna-maternidade':'Outra gestação'}}
+   ]);
+   go('pn-consulta');restaurarDadosModulo('pnc',{'pnc-cpf':cpf,'pnc-dum':dum,'pnc-data':'2026-11-16'});
+ });
+ const summary=page.locator('#pnc-pn26-retorno');
+ await summary.getByText(/Maternidade fictícia/).waitFor();
+ assert.doesNotMatch(await summary.textContent(),/Outra gestação/);
+ assert.match(await summary.textContent(),/HTLV fictício/);
+ assert.match(await summary.textContent(),/Último risco registrado Habitual/);
+ await page.evaluate(()=>ESFExames.build('pnc','pn2-2026'));
+ assert.ok(await page.evaluate(()=>ESFExames.cart('pnc').some(item=>item.id==='usColo')));
+ await page.evaluate(()=>ESFExames.build('pnc','pn1-2026'));
+ assert.equal(await page.evaluate(()=>ESFExames.cart('pnc').find(item=>item.id==='htlv')?.status),'feito');
+ await page.getByText('Registrar datação, maternidade ou encaminhamento').click();
+ await page.getByLabel('Data provável de início da gestação após revisão do ultrassom').fill('2026-06-08');
+ assert.equal(await page.locator('#pnc-dum').inputValue(),'2026-06-01');
+ assert.match(await page.locator('#pnc-ig').inputValue(),/^23s0d/);
+ await page.evaluate(()=>{salvarAtendimentos([]);restaurarDadosModulo('pnc',{});});
  for(const [route,p,stage,reason] of [
    ['pn-abertura','pna','3','Disúria'],['pn-consulta','pnc','2','Disúria'],['puericultura','pu','2','Disúria'],
    ['preventivo','prev','2','Otalgia'],['idoso','id','2','Constipação'],['saude-mental','sm','2','Sofrimento mental'],

@@ -150,6 +150,7 @@
       const field=byId(p+'-'+suffix);if(field)field.value='';
     }
     window.ESFConsultaGuiada?.reset(p);
+    window.Prenatal2026?.clear(p);
     page.querySelectorAll('.clinical-alerts,.soap-pendencias,.sae-preview').forEach(e => e.replaceChildren());
     if (typeof EXAMES_PADRAO !== 'undefined') delete EXAMES_PADRAO[p];
     if (typeof EXAMES_LIVRES !== 'undefined') delete EXAMES_LIVRES[p];
