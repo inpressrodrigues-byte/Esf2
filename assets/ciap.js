@@ -63,13 +63,18 @@
   function add(p,c){const items=states.get(p)||[];if(items.some(x=>x.code===c.code))return;items.push({code:c.code,s:'',o:'',a:'',p:''});states.set(p,items);renderSelected(p);persist(p);}
   function results(p,items){const out=byId(p+'-ciap-resultados');if(!out)return;out.replaceChildren();if(!items.length)out.textContent=catalogError||'Nenhum código sugerido. Busque pelo código ou descrição e confirme o problema avaliado.';items.slice(0,25).forEach(c=>out.append(button(c.code+' — '+c.display,()=>add(p,c))));}
   function soapFor(item){const c=catalog.find(c=>c.code===item.code);return ['CIAP-2: '+item.code+' — '+(c?.display||''),...['s','o','a','p'].map(k=>k.toUpperCase()+': '+(item[k]||'Não registrado para este problema.'))].join('\n');}
-  function renderSelected(p){const out=byId(p+'-ciap-selecionados');if(!out)return;out.replaceChildren();capture(p).forEach((item,i)=>{
+  function renderSelected(p){const out=byId(p+'-ciap-selecionados');if(!out)return;
+    const expanded=new Set([...out.querySelectorAll('details[open]')].map(details=>details.dataset.ciapCode));
+    out.replaceChildren();capture(p).forEach((item,i)=>{
     const card=document.createElement('div');card.className='card';const title=document.createElement('h4');title.textContent=item.code+' — '+(catalog.find(c=>c.code===item.code)?.display||'');card.append(title);
     const info=document.createElement('p');info.textContent=indicator(item.code,p)+' ';const link=document.createElement('a');link.href=indicatorGuide;link.target='_blank';link.rel='noopener';link.textContent='Guia nacional de registro (MS)';info.append(link);card.append(info);
     const grid=document.createElement('div');grid.className='soap-grid';
     [['s','S — relato desta queixa'],['o','O — achados deste problema'],['a','A — avaliação deste problema'],['p','P — conduta realizada/pactuada para este problema']].forEach(([key,label])=>{
       const wrap=document.createElement('div');wrap.className='f';const l=document.createElement('label'),input=document.createElement('textarea');input.id=p+'-ciap-'+item.code+'-'+key;l.htmlFor=input.id;l.textContent=label;input.value=item[key];input.oninput=()=>{states.get(p)[i][key]=input.value;persist(p);};wrap.append(l,input);grid.append(wrap);
-    });card.append(grid,button('Gerar rascunho deste problema',()=>draft(p,i)),button('Copiar SOAP deste CIAP',()=>{if(window.ESFExames&&!ESFExames.validate(p))return;if(window.ESFCorrimentoPN&&!ESFCorrimentoPN.validate(p))return;if(p==='smu'&&window.ESFSaudeMulher&&!ESFSaudeMulher.validate())return;copiarTextoSeguro(soapFor(capture(p)[i]),'SOAP por problema copiado.');}),button('Remover código',()=>{states.get(p).splice(i,1);renderSelected(p);persist(p);}));out.append(card);
+    });const details=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent='Editar SOAP deste problema';details.dataset.ciapCode=item.code;details.open=expanded.has(item.code);
+    details.append(summary,grid,button('Gerar rascunho deste problema',()=>draft(p,i)));
+    card.append(details,button('Copiar SOAP deste CIAP',()=>{if(window.ESFExames&&!ESFExames.validate(p))return;if(window.ESFCorrimentoPN&&!ESFCorrimentoPN.validate(p))return;if(p==='smu'&&window.ESFSaudeMulher&&!ESFSaudeMulher.validate())return;copiarTextoSeguro(soapFor(capture(p)[i]),'SOAP por problema copiado.');}),button('Remover código',()=>{states.get(p).splice(i,1);renderSelected(p);persist(p);}));out.append(card);
   });}
   function apply(p){
     if(window.ESFExames&&!ESFExames.validate(p))return;
@@ -88,13 +93,17 @@
       const panel=document.createElement('section');panel.className='card';panel.id=p+'-ciap-painel';panel.dataset.ciap=p;
       const h=document.createElement('h3');h.textContent='CIAP-2 — problemas avaliados';
       const note=document.createElement('p');note.textContent='Sugestões precisam de confirmação clínica. Selecione somente problemas avaliados. Registre o SOAP de cada problema abaixo; o código não define tratamento nem garante contabilização em indicadores oficiais.';
-      const input=document.createElement('input');input.id=p+'-ciap-busca';input.placeholder='Buscar código ou descrição (686 códigos)';input.setAttribute('aria-label','Buscar CIAP-2');input.oninput=()=>{const q=norm(input.value).trim();results(p,q.length<2?[]:catalog.filter(c=>norm(c.code+' '+c.display).includes(q)));};
+      const input=document.createElement('input');input.id=p+'-ciap-busca';input.placeholder='Buscar diagnóstico, sintoma ou código';input.setAttribute('aria-label','Buscar CIAP-2');input.oninput=()=>{
+        const q=norm(input.value).trim(),query={dm:'diabetes',cancer:'neoplasia maligna'}[q]||q;
+        results(p,query.length<2?[]:catalog.filter(c=>norm(c.code+' '+c.display).includes(query)));
+      };
       const result=document.createElement('div');result.id=p+'-ciap-resultados';result.className='brow';
       const selected=document.createElement('div');selected.id=p+'-ciap-selecionados';
       const hidden=document.createElement('input');hidden.type='hidden';hidden.id=p+'-ciap-registro';
       panel.append(h,note,button(p==='prev'?'Sugerir pelo motivo e queixas':'Sugerir pela queixa',()=>results(p,suggestModule(p))),input,result,selected,hidden,button('Gerar SOAP por CIAP no atendimento',()=>apply(p)));
       if(p==='prev'){const help=document.createElement('p');help.textContent='Rastreamento sugere A98; repetição de citopatológico alterado sugere X86. Seguimento depende do resultado/condição avaliada. Confirme o motivo na Anamnese. Nenhuma coleta ou resultado normal é presumido.';panel.append(help);}
-      anchor.before(panel);renderSelected(p);if(p==='prev')refreshSuggestions(p);
+      if(!window.SOAPEtapas?.placeCIAP(p,panel))anchor.before(panel);
+      renderSelected(p);if(p==='prev')refreshSuggestions(p);
     }
   }
   function aggregate(records){const counts=new Map();const seen=new Set();for(const r of records){if(seen.has(r.id))continue;seen.add(r.id);const items=r.dados?.__ciap2||[];for(const code of new Set(items.map(x=>x.code).filter(code=>catalog.some(c=>c.code===code))))counts.set(code,(counts.get(code)||0)+1);}return [...counts].sort((a,b)=>b[1]-a[1]).map(([code,n])=>({ciap:code,descricao:catalog.find(c=>c.code===code).display,atendimentos:n}));}

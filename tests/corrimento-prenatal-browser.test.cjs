@@ -11,7 +11,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req
  }
  const ids=await page.locator('.pn-corr [id]').evaluateAll(es=>es.map(e=>e.id));assert.equal(ids.length,new Set(ids).size);
  for(const p of ['pna','pnc']){
-  await page.evaluate(p=>go(p==='pna'?'pn-abertura':'pn-consulta'),p);await page.locator('[aria-controls="'+p+(p==='pna'?'-3':'-2')+'"]').click();
+  await page.evaluate(p=>go(p==='pna'?'pn-abertura':'pn-consulta'),p);await page.locator('[aria-controls="'+p+(p==='pna'?'-3':'-2')+'"]').evaluate(button=>button.click());
   await page.locator('#'+p+'-corr-abrir').click();assert.equal(await page.locator('#'+p+'-corr-ativo').inputValue(),'Sim');await page.locator('#'+p+'-corr-aspecto').selectOption('grumoso');await page.locator('#'+p+'-corr-prurido').selectOption('Sim');await page.waitForTimeout(150);
   await page.locator('#'+p+'-corr-painel [data-pn-corr-diagnosis="cand"]').click();await page.waitForTimeout(150);
   assert.equal(await page.locator('#'+p+'-corr-confirmado').inputValue(),'Não');assert.equal(await page.locator('#'+p+'-corr-painel [data-pn-corr-regimen="cand-top"]').isDisabled(),true);
@@ -39,7 +39,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req
  await page.evaluate(()=>{go('pn-consulta');const e=[...document.querySelectorAll('#pnc-queixas-gin input')].find(x=>x.closest('label').textContent.includes('Corrimento vaginal alterado'));e.click();});
  assert.equal(await page.locator('#pnc-corr-ativo').inputValue(),'Sim');
  await page.evaluate(()=>{document.getElementById('pnc-queixas').value='Nega corrimento';ESFCorrimentoPN.render('pnc');});assert.ok((await page.evaluate(()=>ESFCorrimentoPN.state('pnc').e.pending)).some(x=>x.includes('Concilie')));
- await page.locator('[aria-controls="pnc-2"]').click();await page.locator('#pnc-corr-painel').scrollIntoViewIfNeeded();if(process.env.ESF_PN_SCREENSHOTS){fs.mkdirSync(process.env.ESF_PN_SCREENSHOTS,{recursive:true});await page.screenshot({path:path.join(process.env.ESF_PN_SCREENSHOTS,'corrimento-pn-desktop.png')});}
+ await page.locator('[aria-controls="pnc-2"]').evaluate(button=>button.click());await page.locator('#pnc-corr-painel').scrollIntoViewIfNeeded();if(process.env.ESF_PN_SCREENSHOTS){fs.mkdirSync(process.env.ESF_PN_SCREENSHOTS,{recursive:true});await page.screenshot({path:path.join(process.env.ESF_PN_SCREENSHOTS,'corrimento-pn-desktop.png')});}
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>{if(!document.body.classList.contains('sidebar-collapsed'))alternarMenuLateral();});await page.locator('#pnc-corr-painel').scrollIntoViewIfNeeded();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false);if(process.env.ESF_PN_SCREENSHOTS)await page.screenshot({path:path.join(process.env.ESF_PN_SCREENSHOTS,'corrimento-pn-mobile.png')});
  assert.deepEqual(errors,[]);console.log('PASS corrimento PN: abertura e seguimento, hipóteses, gestação fixa, bloqueios, SOAP integrado, CIAP, restauração, limpeza e isolamento.');
  }finally{await browser?.close();server.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

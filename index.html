@@ -942,6 +942,7 @@ body.sidebar-collapsed .dev-nav{display:none}
 <script defer src="assets/equipe.js"></script>
 <script defer src="assets/prontuario.js"></script>
 <script defer src="assets/solicitacoes.js"></script>
+<script defer src="assets/soap-etapas.js"></script>
 </head>
 <body>
 
@@ -6246,11 +6247,12 @@ const SOAP_MANUAL_ANCHORS={pna:'pna-3',pnc:'pnc-2',pu:'pu-2',prev:'prev-2',id:'i
 function textoManual(id){return String(document.getElementById(id)?.value||'').trim()}
 function manualSoapPartes(prefix){
   const queixa=textoManual(`${prefix}-manual-queixa`),hma=textoManual(`${prefix}-manual-hma`),objetivo=textoManual(`${prefix}-manual-objetivo`),avaliacao=textoManual(`${prefix}-manual-avaliacao`),conduta=textoManual(`${prefix}-manual-conduta`);
+  const etapas=window.SOAPEtapas?.active(prefix);
   return {
     s:[queixa,hma].filter(Boolean).join('\n'),
     o:objetivo||'',
-    a:avaliacao||'',
-    p:conduta||''
+    a:etapas?'':avaliacao,
+    p:etapas?'':conduta
   };
 }
 function manualSoapHtml(prefix){
@@ -12159,6 +12161,11 @@ async function gerarPacoteDiabetesGestacionalPN(){
     const s=[];
     if(prefix==='pna')add(s,`Gestante${nome?` ${nome}`:''}${idade?`, ${idade} anos`:''}, comparece à UBS para abertura de pré-natal${valAny([`${prefix}-acomp`])?`, ${valAny([`${prefix}-acomp`]).toLowerCase()}`:''}.`);
     else add(s,`Gestante${nome?` ${nome}`:''}${idade?`, ${idade} anos`:''}, comparece à UBS para consulta de pré-natal.`);
+    add(s,line('DUM',valAny([`${prefix}-dum`])?formatDate(valAny([`${prefix}-dum`])):''));
+    add(s,line('DUM confiável',valAny([`${prefix}-dum-conf`])));
+    add(s,window.Prenatal2026?.dateText(prefix));
+    add(s,line('IG e datação',valAny([`${prefix}-ig`,`${prefix}-ig-semanas`])));
+    add(s,line('DPP',valAny([`${prefix}-dpp`])));
     if(prefix==='pnc')add(s,line('Antecedentes históricos revisados',valAny(['pnc-abertura-ref'])));
     if(prefix==='pnc'&&window.FluxoAPS?.perdaAtiva())add(s,line('Características da perda vaginal', ['pnc-perda-tipo','pnc-perda-qtd','pnc-perda-obs'].map(id=>valAny([id])).filter(Boolean).join(' · ')));
     if(prefix==='pnc'&&valAny(['pnc-sang-atual']))add(s,line('Sangramento vaginal nesta consulta',valAny(['pnc-sang-atual'])));
@@ -12192,11 +12199,6 @@ async function gerarPacoteDiabetesGestacionalPN(){
       line('Edema',valAny([`${prefix}-edema`]))
     ].filter(Boolean);
     if(medidas.length)add(o,medidas.join('\n'));
-    add(o,line('DUM',valAny([`${prefix}-dum`])?formatDate(valAny([`${prefix}-dum`])):''));
-    add(o,line('DUM confiável',valAny([`${prefix}-dum-conf`])));
-    add(o,window.Prenatal2026?.dateText(prefix));
-    add(o,line('IG e datação',valAny([`${prefix}-ig`,`${prefix}-ig-semanas`])));
-    add(o,line('DPP',valAny([`${prefix}-dpp`])));
     add(o,line('Movimentos fetais',valAny([`${prefix}-mf`])));
     add(o,line('Apresentação fetal',valAny([`${prefix}-apres`])));
     add(o,line('Estado geral',valAny([`${prefix}-eg`])));
@@ -12209,7 +12211,6 @@ async function gerarPacoteDiabetesGestacionalPN(){
     const a=[];
     if(prefix==='pnc'&&!updatedRisk){add(a,line('Risco reavaliado pelo profissional',valAny(['pnc-risco-reavaliado'])));add(a,line('Critérios e conduta registrados',valAny(['pnc-risco-fundamento'])));}
     add(a,`${prefix==='pna'?'Abertura de pré-natal':'Pré-natal em seguimento'} na APS.`);
-    if(valAny([`${prefix}-ig`,`${prefix}-dpp`]))add(a,`Idade gestacional e DPP registradas conforme dados preenchidos.`);
     if(pnSifilisReagente(prefix))add(a,'ALERTA: teste rápido/sorologia para sífilis reagente. Necessário ativar fluxo de sífilis na gestação.');
     if(valAny([`${prefix}-pa`])&&paElevada(valAny([`${prefix}-pa`])))add(a,paMuitoAlta(valAny([`${prefix}-pa`]))?'ALERTA: PA em faixa grave registrada.':'ALERTA: PA elevada registrada.');
     if(edemaImportante(prefix))add(a,'ALERTA: edema importante/súbito registrado.');
@@ -12239,8 +12240,6 @@ async function gerarPacoteDiabetesGestacionalPN(){
     add(p,pnaPlanoVacinalSoap?.(parseNumber(valAny([`${prefix}-ig`])))||'Conferir carteira vacinal e atualizar conforme calendário vigente.');
     add(p,line('Odontologia',valAny([`${prefix}-odonto`])));
     add(p,line('Pré-natal do parceiro',valAny([`${prefix}-pnparc`])));
-    add(p,'Orientar sobre sinais de alerta na gestação: sangramento vaginal, perda de líquido, dor abdominal intensa, cefaleia persistente, alterações visuais, dor epigástrica/HCD, febre, dispneia e redução ou ausência de movimentos fetais.');
-    add(p,'Orientar sobre alimentação, hidratação, suplementação conforme rotina/protocolo, prevenção de IST, aleitamento materno, retorno programado e importância do comparecimento às consultas.');
     add(p,line('Retorno programado',valAny([`${prefix}-retorno`])));
     add(p,line('Maternidade de referência',valAny([`${prefix}-pn26-maternidade`,`${prefix}-maternidade`])));
     add(p,line('Encaminhamento',[`${prefix}-pn26-encaminhamento`,`${prefix}-pn26-encaminhamento-status`].map(id=>valAny([id])).filter(Boolean).join(' · ')));

@@ -193,7 +193,7 @@
       const title=event.target.closest('button')?.dataset.reason;if(!title)return;
       const previous=lines();
       selecao.value=previous.includes(title)?previous.filter(line=>line!==title).join('\n'):[selecao.value,title].filter(Boolean).join('\n');
-      selecao.dispatchEvent(new Event('input',{bubbles:true}));picker.open=false;picker.after(model.box);refresh(p);summary.focus({preventScroll:true});
+      selecao.dispatchEvent(new Event('input',{bubbles:true}));picker.open=false;model.inline=picker;placeForStage(p,model.stage);refresh(p);summary.focus({preventScroll:true});
       const rect=summary.getBoundingClientRect();if(rect.bottom<0||rect.top>innerHeight)summary.scrollIntoView({block:'center'});
     });
     if(pane.contains(field)&&!field.closest('details,.extra-record')&&field.closest('.f'))field.closest('.f').before(picker);else pane.prepend(picker);
@@ -207,8 +207,10 @@
   function display(p){
     const model=pages.get(p);if(!model)return;
     const {page,box}=model,ctx=ESFExames.context(p),text=inputText(p,page),items=activeDecisions(p,text,ctx,true);
+    model.items=items;
     const stamp=JSON.stringify(items);
-    if(model.stamp===stamp)return;model.stamp=stamp;
+    if(model.stamp===stamp){window.SOAPEtapas?.renderOrientations(p);return;}
+    model.stamp=stamp;
     box.replaceChildren();box.hidden=!items.length;
     const currentCards=new Map();
     const previousTitles={
@@ -266,6 +268,7 @@
         const more=tag('details');more.append(tag('summary','',item.title),section);box.append(more);
       }else box.append(section);
     }
+    window.SOAPEtapas?.renderOrientations(p);
   }
   function disclosure(node,label,cls){
     if(!node||node.parentElement?.classList.contains(cls))return;
@@ -315,8 +318,17 @@
     const historic=byId('smu-confirmar-exames')?.closest('.old-orders');
     if(p==='smu'&&historic)historic.hidden=![...historic.querySelectorAll('textarea,select')].some(e=>e.value)&&!window.ESFSaudeMulher?.records().some(r=>r.id==='exames');
   }
-  function refresh(p){const m=pages.get(p);if(!m)return;if(!m.box.isConnected||m.page.classList.contains('on')&&m.box.parentElement&&!m.box.parentElement.getClientRects().length)m.home.after(m.box);syncLegacy(p);display(p);}
-  function reset(p){const m=pages.get(p);if(!m)return;clearTimeout(m.timer);m.stamp='';m.home.after(m.box);m.box.replaceChildren();m.box.hidden=true;for(const id of ['motivo','completo']){const e=byId(p+'-guide-'+id);if(e){e.value='';e.checked=false;}}}
+  function placeForStage(p,step){
+    const m=pages.get(p);if(!m)return;
+    m.stage=step;
+    const plan=step==='p'&&window.SOAPEtapas?.recommendationHost(p);
+    if(plan){if(m.box.parentElement!==plan)plan.append(m.box);return;}
+    const inlineStage=m.inline?.closest('[data-soap-stage]')?.dataset.soapStage;
+    if(m.inline?.isConnected&&(!inlineStage||inlineStage===step)){if(m.inline.nextElementSibling!==m.box)m.inline.after(m.box);}
+    else if(m.home.nextElementSibling!==m.box)m.home.after(m.box);
+  }
+  function refresh(p){const m=pages.get(p);if(!m)return;placeForStage(p,m.stage);syncLegacy(p);display(p);}
+  function reset(p){const m=pages.get(p);if(!m)return;clearTimeout(m.timer);m.stamp='';m.items=[];m.inline=null;placeForStage(p,m.stage);m.box.replaceChildren();m.box.hidden=true;for(const id of ['motivo','completo']){const e=byId(p+'-guide-'+id);if(e){e.value='';e.checked=false;}}}
   function mount(){
     for(const [id,p] of Object.entries(QUICK_PAGE_PREFIX)){
       const page=byId(id);if(!page)continue;
@@ -333,7 +345,9 @@
         if(Object.values(SOAP_IDS_MODULO[p]||{}).includes(target.id))return;
         const relevant=target.closest('.clinical-chip,.complaint-chip,.alert-chip,[data-priority],[id$="-queixas-clin"],[id$="-queixas-gin"]')||kinds.some(k=>target.id===p+'-'+k)||[...Object.keys(binaryFindings[p]||{}),'tipo','tecido','gestante','motivo-consulta'].some(k=>target.id===p+'-'+k);
         const place=relevant&&(target.closest('.cklist')||target.closest('.complaint-list,.alert-check-list,.clinical-group,.f,.g2,.cki,.rpills'));
-        if(place&&!place.contains(box)&&!place.closest('[hidden]')&&place.getClientRects().length)place.after(box);
+        if(place&&!place.contains(box)&&!place.closest('[hidden]')&&place.getClientRects().length){
+          model.inline=place;placeForStage(p,model.stage);
+        }
         clearTimeout(model.timer);
         const picked=e.type==='click'&&target.closest('.complaint-chip.selected');
         model.timer=setTimeout(()=>{
@@ -359,5 +373,16 @@
       .filter(item=>!item.kit?.startsWith('pn'))
       .map(item=>[item.title,item.priority,item.care,item.treatment,item.medication&&'Opção do protocolo para avaliação: '+item.medication].filter(Boolean).join(' — ')).join('\n');
   }
-  window.ESFConsultaGuiada={refresh,reset,findings,orientacoes};document.addEventListener('DOMContentLoaded',mount);
+  function patientAdvice(p){
+    const items=(pages.get(p)?.items||[]).filter(item=>!item.alarm&&!item.priority);
+    const advice=items.flatMap(item=>[item.care,item.treatment].filter(Boolean)
+      .flatMap(text=>text.split(/(?<=[.!?])\s+(?=[A-ZÀ-Ú])/))
+      .map(text=>text.trim()).filter(text=>/^(Orientar|Reforçar)\b/i.test(text)));
+    if(p==='pna'||p==='pnc')advice.push(
+      'Orientar sobre sinais de alerta na gestação: sangramento vaginal, perda de líquido, dor abdominal intensa, cefaleia persistente, alterações visuais, dor epigástrica/HCD, febre, dispneia e redução ou ausência de movimentos fetais.',
+      'Orientar sobre alimentação, hidratação, suplementação conforme rotina/protocolo, prevenção de IST, aleitamento materno, retorno programado e importância do comparecimento às consultas.'
+    );
+    return [...new Set(advice)];
+  }
+  window.ESFConsultaGuiada={refresh,reset,findings,orientacoes,patientAdvice,placeForStage};document.addEventListener('DOMContentLoaded',mount);
 })();

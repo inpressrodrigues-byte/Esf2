@@ -15,7 +15,7 @@ assert.match(await page.locator('#ux-risk-state').textContent(),/conferir/i);awa
 await nav('pn-consulta');await act('pnc',{...demo('pnc'),'pnc-data':'2026-04-09'});
 const hist=page.locator('#pnc-historico-consulta');await hist.locator(':scope>summary').click();await hist.locator('details>summary').first().click();await hist.getByRole('button',{name:'Usar esta abertura na gestação atual'}).click();
 assert.match(await page.inputValue('#pnc-ig'),/^14s0d/);assert.equal(await page.inputValue('#pnc-pa'),'');assert.match(await page.inputValue('#pnc-abertura-ref'),/eclâmpsia/i);
-await page.locator('[aria-controls=pnc-2]').click();await page.selectOption('#pnc-sang-atual','Sim');await page.selectOption('#pnc-perda-tipo','Sangue vivo');await page.selectOption('#pnc-sang-atual','Não');
+await page.locator('[aria-controls=pnc-2]').evaluate(button=>button.click());await page.selectOption('#pnc-sang-atual','Sim');await page.selectOption('#pnc-perda-tipo','Sangue vivo');await page.selectOption('#pnc-sang-atual','Não');
 assert.equal(await page.locator('#pnc-perda-tipo').isVisible(),false);assert.equal(await page.inputValue('#pnc-perda-tipo'),'Sangue vivo');
 await page.evaluate(()=>gerarSoapAutomatoPnc());assert.doesNotMatch(await page.inputValue('#pnc-s'),/sangue vivo/i);
 console.log('PASS Abertura → risco → retorno com antecedente datado, sinais atuais em branco e sangramento condicional');
@@ -26,7 +26,7 @@ await page.evaluate(()=>{showConsultaMes('1sem');});assert.equal(await page.loca
 console.log('PASS Medidas únicas, referências OMS diárias e SOAP');
 await nav('preventivo');await act('prev',{...demo('prev'),'prev-data':'2026-05-01','prev-mat':'Material vaginal','prev-enf':'Teste UBS'});await page.evaluate(()=>gerarSoapPreventivo());await save('Preventivo');
 const collection=await page.evaluate(()=>carregarAtendimentos().find(a=>a.tipo==='Preventivo'));assert.ok(collection.id);assert.equal(collection.dados['prev-res-data'],'');
-await act('prev',{...demo('prev'),'prev-data':'2026-06-01'});await page.locator('[aria-controls="prev-1"]').click();
+await act('prev',{...demo('prev'),'prev-data':'2026-06-01'});await page.locator('[aria-controls="prev-1"]').evaluate(button=>button.click());
 const ph=page.locator('#prev-historico-consulta');await ph.locator(':scope>summary').click();await ph.locator('details>summary').filter({hasText:'Preventivo'}).first().click();await ph.getByRole('button',{name:'Registrar resultado desta coleta'}).click();await page.fill('#prev-res-data','2026-06-01');await page.fill('#prev-res-obs','Laudo fictício revisado.');
 await page.evaluate(()=>gerarSoapPreventivo());await save('Preventivo');
 const visits=await page.evaluate(()=>carregarAtendimentos().filter(a=>a.tipo==='Preventivo'));assert.equal(visits.length,2);assert.equal(visits.find(a=>a.dados['prev-vinculo-coleta'])?.dados['prev-vinculo-coleta'],collection.id);assert.equal(visits.find(a=>a.id===collection.id).soap,collection.soap);

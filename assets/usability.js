@@ -204,6 +204,7 @@
     }
     window.ESFConsultaGuiada?.reset(p);
     window.Prenatal2026?.clear(p);
+    window.SOAPEtapas?.reset(p);
     page.querySelectorAll('.clinical-alerts,.soap-pendencias,.sae-preview').forEach(e => e.replaceChildren());
     if (typeof EXAMES_PADRAO !== 'undefined') delete EXAMES_PADRAO[p];
     if (typeof EXAMES_LIVRES !== 'undefined') delete EXAMES_LIVRES[p];
@@ -242,6 +243,7 @@
     page?.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected',String(t.classList.contains('on'))));
     const select = page?.querySelector('.ux-stage-select');
     if (select) select.value = page.querySelector('.tab.on')?.getAttribute('aria-controls') || '';
+    window.SOAPEtapas?.sync(page);
     updateActions();
   }
   function labelFields(root = document) {
@@ -487,6 +489,7 @@
   function reviewRecord() {
     const page=pageNow(),pane=soapPane(page);if(!pane)return;
     if(!obterSOAPLocalAtual().trim())quickGerarSoap();
+    window.SOAPEtapas?.syncRecord(prefix(page));
     const tabButton=[...page.querySelectorAll('.tab')].find(t=>t.getAttribute('aria-controls')===pane.id);tabButton?.click();
     window.SolicitacoesAPS?.show(prefix(page),'soap');
     pane.scrollIntoView({block:'start',behavior:'smooth'});updateActions();

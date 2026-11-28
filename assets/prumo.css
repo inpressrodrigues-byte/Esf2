@@ -129,6 +129,18 @@ body.ux-prumo{--sidebar-w:clamp(208px,16vw,232px);--prumo-nav:var(--theme-nav,#1
 .ux-clinical-details[open]>:not(summary){margin:0 12px 12px}
 .consultation-protocol .care-previous{margin-top:10px}
 #pnc-ig-banner[hidden],.vd-step label[hidden]{display:none!important}
+.ux-prumo .tabs[hidden],.ux-prumo .ux-stage-label[hidden],.soap-stage-panel[hidden]{display:none!important}
+.soap-stage-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:0 0 16px}
+.soap-stage-button{min-height:44px;padding:8px 6px;border:1px solid var(--bd);border-radius:8px;background:var(--sf);color:var(--tx);font:600 14px var(--font);cursor:pointer}
+.soap-stage-button.on{background:var(--gbg);color:var(--green);border-color:var(--green)}
+.soap-stage-panel>.tp:not([data-soap-review]),.soap-stage-panel>.tp[data-soap-review].on{display:block}
+.soap-stage-panel>.soap-stage-slot:empty{display:none}
+.soap-orientation-list{display:grid;gap:8px}
+.soap-orientation{display:flex;align-items:flex-start;gap:9px;min-height:42px;text-align:left;white-space:normal}
+.soap-orientation::before{content:'';flex:0 0 16px;height:16px;border:1px solid var(--bd);border-radius:3px;margin-top:2px;color:var(--green);text-align:center;line-height:16px}
+.soap-orientation[aria-checked="true"]{background:var(--gbg);border-color:var(--green)}
+.soap-orientation[aria-checked="true"]::before{content:'✓';border-color:var(--green)}
+@media(max-width:400px){.soap-stage-nav{gap:3px}.soap-stage-button{padding-inline:3px;font-size:12px}}
 .ux-prumo .pg>.sh>.admin-test-btn{display:none!important}
 .ux-admin-test-label{display:flex;flex-direction:column;gap:9px;font-size:14px;max-width:480px;margin:20px 0}
 .ux-admin-test-label select{font:inherit;background:var(--sf);color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:11px}

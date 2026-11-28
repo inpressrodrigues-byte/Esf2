@@ -34,6 +34,7 @@
       objective.value = objective.value.replace(/\n*\[Resultados de exames vinculados\][\s\S]*?\[Fim dos resultados vinculados\]/g, '').trimEnd();
   }
   function sincronizarSoap(p) {
+    window.SOAPEtapas?.syncRecord(p);
     const objective = id(SOAP_IDS_MODULO[p]?.o), state = field(p, 'resultados-vinculados');
     if (!objective || !state) return;
     const rows = atuais(p);

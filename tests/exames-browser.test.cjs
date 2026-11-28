@@ -12,10 +12,13 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
    ['pn-consulta','pnc','2','3',['2º trimestre','3º trimestre']]
  ]){
    await page.evaluate(({route,p})=>{go(route);restaurarDadosModulo(p,{});},{route,p});
-   await page.locator('[aria-controls="'+p+'-'+stage+'"]').click();
+   await page.locator('[aria-controls="'+p+'-'+stage+'"]').evaluate(button=>button.click());
    const pane=page.locator('#'+p+'-'+stage),updated=page.locator('#'+p+'-protocolo-atual .pn-2026');
    assert.match(await pane.locator('.pn-2026').first().innerText(),/O que registrar/);
-   assert.deepEqual(await pane.locator('.pn-2026 summary').allTextContents(),trimesters);
+   await page.getByRole('tab',{name:'Planejamento',exact:true}).click();
+   const education=page.locator('#'+p+'-stage-p .pn-2026').filter({hasText:'Orientações para conversar com a gestante'});
+   assert.deepEqual(await education.locator('summary').allTextContents(),trimesters);
+   await page.getByRole('tab',{name:'Subjetivo',exact:true}).click();
    const field=p==='pna'?pane.locator('#pna-queixas'):pane.getByRole('checkbox',{name:'Náuseas / vômitos'});
    if(p==='pna')await field.fill('Náuseas');else await field.check();
    await updated.getByText(/1ª escolha, metoclopramida/).waitFor();
@@ -24,13 +27,13 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
    await pane.locator('#'+p+'-queixas').fill('Náuseas e sangramento vaginal');
    await updated.getByText(/exige avaliação médica ou obstétrica/).waitFor();
    assert.doesNotMatch(await updated.innerText(),/Prescrição de referência/);
-   await page.locator('[aria-controls="'+p+'-'+examStage+'"]').click();
+   await page.locator('[aria-controls="'+p+'-'+examStage+'"]').evaluate(button=>button.click());
    await page.locator('#'+p+'-'+examStage).getByRole('heading',{name:'Roteiro do exame físico e obstétrico'}).waitFor();
-   if(p==='pna')await page.locator('[aria-controls="pna-5"]').click();
+   await page.getByRole('tab',{name:'Avaliação',exact:true}).click();
    await page.getByText(/Autodeclaração parda, isoladamente/).filter({visible:true}).waitFor();
  }
  await page.evaluate(()=>{go('pn-abertura');restaurarDadosModulo('pna',{'pna-raca':'Parda','pna-idade':'28','pna-med':'Medicação legada'});});
- await page.locator('[aria-controls="pna-5"]').click();
+ await page.locator('[aria-controls="pna-5"]').evaluate(button=>button.click());
  await page.getByText('Marcar critérios encontrados').filter({visible:true}).click();
  await page.getByRole('checkbox',{name:'Revisei os critérios de 2026 para esta consulta'}).check();
  await page.locator('#pna-pn26-risk-result').getByText(/5ª edição · Habitual/).waitFor();
@@ -39,7 +42,7 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  await page.getByText('Conferir e confirmar fatores do Anexo 8').click();
  await page.locator('#pna-pn26-pe-has').check();
  await page.locator('#pna-pn26-pe-result').getByText(/Critérios atingidos/).waitFor();
- await page.locator('[aria-controls="pna-3"]').click();
+ await page.locator('[aria-controls="pna-3"]').evaluate(button=>button.click());
  await page.locator('#pna-familiares-list').getByRole('checkbox',{name:'HAS',exact:true}).check();
  await page.getByLabel('Familiar que teve HAS').fill('Mãe');
  await page.locator('#pna-3').getByRole('button',{name:'Adicionar medicamento'}).click();
@@ -49,7 +52,8 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  await med.getByLabel('Unidade').selectOption('mcg');
  await med.getByLabel('Meio-dia / tarde').fill('1');
  await med.getByLabel('Noite').fill('1');
- await page.locator('#pna-3 .pn-2026 summary').getByText('1º trimestre',{exact:true}).click();
+ await page.getByRole('tab',{name:'Planejamento',exact:true}).click();
+ await page.locator('#pna-stage-p summary').getByText('1º trimestre',{exact:true}).click();
  await page.locator('#pna-pn26-edu-1-0').check();
  await page.evaluate(()=>gerarSoapAutomatoPna());
  assert.match(await page.locator('#pna-s').inputValue(),/Medicamento de teste · 50 mcg · 2×\/dia · 0-1-1/);
@@ -74,6 +78,7 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
    ]);
    go('pn-consulta');restaurarDadosModulo('pnc',{'pnc-cpf':cpf,'pnc-dum':dum,'pnc-data':'2026-11-16'});
  });
+ await page.getByRole('tab',{name:'Subjetivo',exact:true}).click();
  const summary=page.locator('#pnc-pn26-retorno');
  await summary.getByText(/Maternidade fictícia/).waitFor();
  assert.doesNotMatch(await summary.textContent(),/Outra gestação/);
@@ -88,28 +93,28 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  assert.equal(await page.locator('#pnc-dum').inputValue(),'2026-06-01');
  assert.match(await page.locator('#pnc-ig').inputValue(),/^23s0d/);
  await page.evaluate(()=>{salvarAtendimentos([]);restaurarDadosModulo('pnc',{});});
- for(const [route,p,stage,reason] of [
-   ['pn-abertura','pna','3','Disúria'],['pn-consulta','pnc','2','Disúria'],['puericultura','pu','2','Disúria'],
-   ['preventivo','prev','2','Otalgia'],['idoso','id','2','Constipação'],['saude-mental','sm','2','Sofrimento mental'],
-   ['saude-mulher','smu','aval','Otalgia'],['consulta-geral','ger','aval','Dor torácica'],['hiperdia','hip','aval','Otalgia'],
-   ['feridas','fer','aval','Febre'],['puerperio','puerp','aval','Otalgia'],['ist','ist','aval','Otalgia'],['visita-domiciliar','vd','aval','Disúria']
+ for(const [route,p,reason] of [
+   ['pn-abertura','pna','Disúria'],['pn-consulta','pnc','Disúria'],['puericultura','pu','Disúria'],
+   ['preventivo','prev','Otalgia'],['idoso','id','Constipação'],['saude-mental','sm','Sofrimento mental'],
+   ['saude-mulher','smu','Otalgia'],['consulta-geral','ger','Dor torácica'],['hiperdia','hip','Otalgia'],
+   ['feridas','fer','Febre'],['puerperio','puerp','Otalgia'],['ist','ist','Otalgia'],['visita-domiciliar','vd','Disúria']
  ]){
    await page.evaluate(({route,p})=>{go(route);restaurarDadosModulo(p,{});},{route,p});
-   await page.locator('[aria-controls="'+p+'-'+stage+'"]').click();
-   const pane=page.locator('#'+p+'-'+stage),panel=page.locator('#'+p+'-protocolo-atual');
+   await page.getByRole('tab',{name:'Subjetivo',exact:true}).click();
+   const pane=page.locator('#'+p+'-stage-s'),panel=page.locator('#'+p+'-protocolo-atual');
    const native=p==='ger'?pane.locator('.complaint-chip').filter({hasText:/^Dor torácica$/}):p==='pnc'?pane.getByRole('checkbox',{name:'Disúria / ITU'}):null;
    const pick=async()=>{if(native){await native.click();return;}await pane.locator('.protocol-picker>summary').click();await pane.locator('.protocol-picker [data-reason="'+reason+'"]').click();};
    if(p==='vd')await page.locator('#vd-queixa').fill('Revisão de cuidados');
    await pick();await panel.getByRole('heading',{name:reason==='Disúria'?/urinári/i:reason,exact:false}).first().waitFor({timeout:4000});
-   assert.ok(await panel.evaluate((el,id)=>el.closest('.tp')?.id===id,p+'-'+stage),p+' protocolo na própria etapa');
+   assert.ok(await panel.evaluate(el=>el.closest('[data-soap-stage]')?.dataset.soapStage==='s'),p+' protocolo no Subjetivo');
    assert.match(await panel.innerText(),/Exames e avaliação/);
    if(p==='pna'||p==='pnc')assert.match(await panel.innerText(),/gestação[\s\S]*urocultura/i);
    if(p==='pu')assert.match(await panel.innerText(),/pediátrica/);
    assert.equal(await page.evaluate(p=>ESFExames.order(p),p),null);
    if(p==='vd'){
      const stored=await page.evaluate(()=>coletarDadosModulo('vd'));assert.match(stored['vd-queixa'],/Revisão de cuidados\nDisúria/);
-     await page.locator('[aria-controls="vd-prio"]').click();await panel.getByRole('heading',{name:/urinári/i}).waitFor();
-     await page.locator('[aria-controls="vd-aval"]').click();
+     await page.locator('[aria-controls="vd-prio"]').evaluate(button=>button.click());await panel.getByRole('heading',{name:/urinári/i}).waitFor();
+     await page.locator('[aria-controls="vd-aval"]').evaluate(button=>button.click());
    }
    await pick();await panel.getByRole('heading',{name:reason==='Disúria'?/urinári/i:reason}).first().waitFor({state:'hidden',timeout:4000});
    if(p==='vd')assert.equal(await page.locator('#vd-queixa').inputValue(),'Revisão de cuidados');
@@ -174,9 +179,9 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  await page.selectOption('#smu-gestante','Sim');await page.selectOption('#smu-diagnostico-confirmado',{label:'Candidíase vulvovaginal'});
  await women.getByText(/Miconazol.*10 dias/).waitFor();assert.doesNotMatch(await women.innerText(),/fluconazol/i);
  console.log('PASS Tratamento e exames no clique: dor torácica, EPF, dor pélvica e candidíase na gestação');
- await page.evaluate(()=>{go('ist');document.querySelector('[aria-controls="ist-aval"]').click();});await page.selectOption('#ist-diagnostico-sindromico',{label:'Diagnóstico clínico confirmado: Candidíase complicada ou recorrente'});
+ await page.evaluate(()=>{go('ist');document.querySelector('[aria-controls="ist-prio"]').click();});await page.selectOption('#ist-diagnostico-sindromico',{label:'Diagnóstico clínico confirmado: Candidíase complicada ou recorrente'});
  await page.locator('#ist-protocolo-atual').getByText(/Individualizar a conduta/).waitFor();assert.doesNotMatch(await page.locator('#ist-protocolo-atual').innerText(),/Miconazol/);
- await page.evaluate(()=>{go('hiperdia');document.querySelector('[aria-controls="hip-aval"]').click();});await page.selectOption('#hip-condicao-protocolar',{label:'Bócio multinodular'});
+ await page.evaluate(()=>{go('hiperdia');document.querySelector('[aria-controls="hip-prio"]').click();});await page.selectOption('#hip-condicao-protocolar',{label:'Bócio multinodular'});
  await page.locator('#hip-protocolo-atual').getByRole('heading',{name:'Bócio multinodular'}).waitFor();assert.match(await page.locator('#hip-protocolo-atual').innerText(),/TSH/);
  const printReady=page.waitForEvent('popup');
  await page.evaluate(()=>{const open=window.open;window.open=function(...args){const popup=open.apply(this,args);popup.print=()=>{popup.__printRequested=true;};return popup;};const d=dadosLaudoTR('tr-p',true);abrirLaudosTR([paginaLaudoTR({...d,nome:'Paciente sintética',unidade:'Unidade de teste'}),paginaLaudoTR({...d,nome:'Parceria sintética'})]);});

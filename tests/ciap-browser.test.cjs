@@ -7,9 +7,10 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req
  browser=await chromium.launch({headless:true,channel:process.env.ESF_BROWSER_CHANNEL||'msedge'});const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());await page.route('**/*',r=>r.request().url().startsWith(base)?r.continue():r.abort());await page.goto(base);await page.waitForTimeout(2500);
  await page.evaluate(()=>{CURRENT_AUTH_USER_ID='synthetic-ciap';PERMISSOES_ATUAIS={...PERMISSOES_PADRAO,ver_historico:true,ver_admin:true};_sb=null;document.getElementById('auth-screen').classList.remove('visible');go('consulta-geral');});
  assert.ok(await page.locator('#ger-ciap-painel').count());
- await page.locator('[aria-controls="ger-soap"]').click();
+ await page.getByRole('tab',{name:'Avaliação',exact:true}).click();
  const suggestions=await page.evaluate(()=>({yes:ESFCiap.suggest('Refere cefaleia e disúria').map(c=>c.code),no:ESFCiap.suggest('Nega febre e tosse. Sem disúria. Histórico de cefaleia.').map(c=>c.code)}));assert.deepEqual(suggestions.yes.sort(),['N01','U01']);assert.deepEqual(suggestions.no,[]);
  await page.evaluate(()=>ESFCiap.restore('ger',[{code:'N01',s:'Dor de cabeça há 2 dias',o:'',a:'Cefaleia em avaliação',p:'Retorno pactuado'},{code:'U01',s:'Ardor ao urinar',o:'',a:'Disúria em avaliação',p:'Avaliação clínica realizada'}]));
+ await page.locator('#ger-ciap-selecionados summary').first().click();
  await page.locator('#ger-ciap-N01-p').fill('Plano somente da cefaleia');
  const state=await page.evaluate(()=>coletarDadosModulo('ger'));assert.equal(state.__ciap2.length,2);assert.equal(state.__ciap2[0].p,'Plano somente da cefaleia');assert.ok(!state.__ciap2[1].p.includes('cefaleia'));
  await page.evaluate(data=>restaurarDadosModulo('ger',data),state);assert.equal(await page.locator('#ger-ciap-N01-p').inputValue(),'Plano somente da cefaleia');
@@ -19,6 +20,8 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req
  await page.evaluate(()=>quickLimpar());assert.deepEqual(await page.evaluate(()=>ESFCiap.capture('ger')),[]);
  await page.evaluate(()=>{ESFCiap.restore('ger',[{code:'N01',s:'Paciente anterior'}]);restaurarDadosModulo('ger',{'ger-nome':'Outro atendimento'});});assert.deepEqual(await page.evaluate(()=>ESFCiap.capture('ger')),[]);
  await page.evaluate(()=>{ESFCiap.restore('ger',[{code:'N01'}]);document.getElementById('ger-queixa').value='Refere cefaleia. Refere disúria.';});
+ const editor=page.locator('#ger-ciap-selecionados details');
+ if((await editor.getAttribute('open'))===null)await editor.locator('summary').click();
  await page.getByRole('button',{name:'Gerar rascunho deste problema',exact:true}).click();
  const draft=await page.evaluate(()=>ESFCiap.capture('ger')[0]);assert.match(draft.s,/cefaleia/);assert.doesNotMatch(draft.s,/disúria/);assert.equal(draft.p,'');assert.equal(draft.o,'');
  await page.evaluate(()=>{CURRENT_AUTH_USER_ID='outro-profissional';go('consulta-geral');});assert.deepEqual(await page.evaluate(()=>ESFCiap.capture('ger')),[]);
@@ -37,7 +40,7 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req
  assert.doesNotMatch(clinical.priority.grau,/alta|Urgência/);assert.match(clinical.s,/três dias/);assert.match(clinical.s,/2026-10-10/);assert.match(clinical.s,/Antecedente fictício/);assert.match(clinical.o,/Achados fictícios/);assert.match(clinical.a,/Candidíase/);assert.match(clinical.p,/Orientação registrada/);assert.doesNotMatch(clinical.p,/Miconazol/);
  await page.evaluate(()=>go('preventivo'));
  assert.deepEqual(await page.evaluate(()=>ESFCiap.suggestModule('prev').map(c=>c.code)),[]);
- await page.locator('[aria-controls="prev-2"]').click();
+ await page.getByRole('tab',{name:'Subjetivo',exact:true}).click();
  await page.locator('input[name="prev-motivo"][value="rastr"]').check();
  assert.match(await page.locator('#prev-ciap-resultados').textContent(),/A98/);
  assert.deepEqual(await page.evaluate(()=>ESFCiap.capture('prev')),[],'Sugestão exige confirmação');
@@ -45,15 +48,16 @@ const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req
  assert.deepEqual(await page.evaluate(()=>ESFCiap.suggestModule('prev').map(c=>c.code).sort()),['A98','X14']);
  await page.locator('#prev-queixas').fill('Nega corrimento vaginal.');
  assert.deepEqual(await page.evaluate(()=>ESFCiap.suggestModule('prev').map(c=>c.code)),['A98']);
- await page.locator('[aria-controls="prev-6"]').click();
+ await page.getByRole('tab',{name:'Avaliação',exact:true}).click();
  await page.locator('#prev-ciap-resultados').getByRole('button',{name:/^A98/}).click();
+ await page.locator('#prev-ciap-selecionados summary').click();
  await page.locator('#prev-ciap-selecionados').getByRole('button',{name:'Gerar rascunho deste problema',exact:true}).click();
  const preventiveDraft=await page.evaluate(()=>ESFCiap.capture('prev')[0]);
  assert.match(preventiveDraft.s,/Comparece para rastreamento/);assert.equal(preventiveDraft.o,'');assert.equal(preventiveDraft.p,'');
  const savedPreventive=await page.evaluate(()=>coletarDadosModulo('prev'));
  await page.evaluate(data=>restaurarDadosModulo('prev',data),savedPreventive);
  assert.deepEqual(await page.evaluate(()=>ESFCiap.capture('prev')[0]),preventiveDraft);
- await page.locator('[aria-controls="prev-2"]').click();
+ await page.getByRole('tab',{name:'Subjetivo',exact:true}).click();
  await page.locator('input[name="prev-motivo"][value="repet"]').check();
  assert.deepEqual(await page.evaluate(()=>ESFCiap.suggestModule('prev').map(c=>c.code)),['X86']);
  assert.doesNotMatch(await page.locator('#prev-ciap-resultados').textContent(),/A98/);

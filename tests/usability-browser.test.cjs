@@ -114,7 +114,9 @@ async function main(){try{
   await page.locator('#pna-eg').evaluate(e=>{e.value='Nova observação';e.dispatchEvent(new Event('input',{bubbles:true}));});assert.match(await page.locator('#ux-save-state').textContent(),/não finalizadas/);
  });
  await check('Abas funcionam pelo teclado e identificação mantém a consulta ativa',async()=>{
-  await page.locator('#pg-pn-abertura .tab').first().focus();await page.keyboard.press('ArrowRight');assert.equal(await page.locator('#pg-pn-abertura .tab').nth(1).getAttribute('aria-selected'),'true');
+  await page.getByRole('tab',{name:'Subjetivo',exact:true}).click();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.getByRole('tab',{name:'Objetivo',exact:true}).getAttribute('aria-selected'),'true');
   await page.locator('#pg-pn-abertura .ux-patient-strip button').click();assert.equal(await page.evaluate(()=>document.activeElement.id),'pna-nome');assert.equal(await page.locator('#pg-pn-abertura').evaluate(e=>e.classList.contains('on')),true);
  });
  await check('24 páginas em 390 e 768 px sem barra cortada ou rolagem horizontal global',async()=>{
