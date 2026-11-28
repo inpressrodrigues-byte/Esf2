@@ -7,6 +7,28 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  await page.evaluate(()=>{CURRENT_AUTH_USER_ID='synthetic-exams';PERMISSOES_ATUAIS={...PERMISSOES_PADRAO,ver_admin:true};_sb=null;document.getElementById('auth-screen').classList.remove('visible');window.setFields=o=>Object.entries(o).forEach(([id,v])=>{const e=document.getElementById(id);if(!e)throw Error('Missing '+id);e.value=v;});go('saude-mulher');});
  assert.equal(await page.locator('.consultation-protocol').count(),13);
  assert.equal(await page.locator('.consultation-guide:visible').count(),0);
+ for(const [route,p,stage,examStage,trimesters] of [
+   ['pn-abertura','pna','3','4',['1º trimestre']],
+   ['pn-consulta','pnc','2','3',['2º trimestre','3º trimestre']]
+ ]){
+   await page.evaluate(({route,p})=>{go(route);restaurarDadosModulo(p,{});},{route,p});
+   await page.locator('[aria-controls="'+p+'-'+stage+'"]').click();
+   const pane=page.locator('#'+p+'-'+stage),updated=page.locator('#'+p+'-protocolo-atual .pn-2026');
+   assert.match(await pane.locator('.pn-2026').first().innerText(),/O que registrar/);
+   assert.deepEqual(await pane.locator('.pn-2026 summary').allTextContents(),trimesters);
+   const field=p==='pna'?pane.locator('#pna-queixas'):pane.getByRole('checkbox',{name:'Náuseas / vômitos'});
+   if(p==='pna')await field.fill('Náuseas');else await field.check();
+   await updated.getByText(/1ª escolha, metoclopramida/).waitFor();
+   assert.match(await updated.innerText(),/não informa duração em dias/);
+   assert.doesNotMatch(await page.evaluate(p=>ESFConsultaGuiada.orientacoes(p),p),/1ª escolha, metoclopramida/);
+   await pane.locator('#'+p+'-queixas').fill('Náuseas e sangramento vaginal');
+   await updated.getByText(/exige avaliação médica ou obstétrica/).waitFor();
+   assert.doesNotMatch(await updated.innerText(),/Prescrição de referência/);
+   await page.locator('[aria-controls="'+p+'-'+examStage+'"]').click();
+   await page.locator('#'+p+'-'+examStage).getByRole('heading',{name:'Roteiro do exame físico e obstétrico'}).waitFor();
+   if(p==='pna')await page.locator('[aria-controls="pna-5"]').click();
+   await page.getByText(/Autodeclaração parda, isoladamente/).filter({visible:true}).waitFor();
+ }
  for(const [route,p,stage,reason] of [
    ['pn-abertura','pna','3','Disúria'],['pn-consulta','pnc','2','Disúria'],['puericultura','pu','2','Disúria'],
    ['preventivo','prev','2','Otalgia'],['idoso','id','2','Constipação'],['saude-mental','sm','2','Sofrimento mental'],

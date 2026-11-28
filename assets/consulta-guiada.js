@@ -53,7 +53,7 @@
     item.exams=(grupo==='B'?'Solicitar hemograma completo. ':'Hemograma a critério clínico. ')+'Para investigação etiológica, NS1 ou RT-PCR até o 5º dia e sorologia a partir do 6º dia, conforme fluxo local.';
     item.note='Notificar a suspeita conforme o fluxo de vigilância. Orientar retorno imediato diante de sinais de alarme.';return item;
   }
-  function activeDecisions(p,text,ctx){
+  function activeDecisions(p,text,ctx,showNewProtocol=false){
     const current=R.positive(text).join(' | ');
     const priority=value(p,'prioridade');
     const immediate=priority==='Vermelho'||/anafilaxia|instabilidade hemodinamica|choque anafilatico/.test(current);
@@ -148,6 +148,17 @@
         }
       }
     }
+    if(showNewProtocol&&gestacao&&['pna','pnc'].includes(p)){
+      if(value(p,'corr-confirmado')==='Sim'){
+        const diagnosis={cand:'candidiase',bv:'vaginose bacteriana',tri:'tricomoníase'}[value(p,'corr-diagnostico')];
+        if(diagnosis)obstetricos.push(diagnosis);
+      }
+      const updates=window.Prenatal2026.advice(obstetricos.join(' | '),{
+        ig:ctx.ig,alarm:Boolean(pn?.alarme),
+        allergies:R.positive(alergias).join(' ')
+      });
+      return [...updates.map(item=>({...item,prenatal2026:true})),...output];
+    }
     return output;
   }
   function tag(name,cls,text){
@@ -159,7 +170,9 @@
     const field=['queixa','queixas','queixa-principal','sintomas','manual-queixa'].map(k=>byId(p+'-'+k)).find(e=>e?.matches('textarea,input[type=text]'));
     if(!field)return;
     const existing=[...pane.querySelectorAll('.complaint-chip,[id$="-queixas-clin"] label,[id$="-queixas-gin"] label')].map(e=>R.norm(e.textContent.trim()));
-    const options=R.rules.filter(r=>!existing.some(label=>r.rx.test(label)));
+    const candidates=[...R.rules,...(['pna','pnc'].includes(p)?window.Prenatal2026.options:[])];
+    const options=candidates.filter((rule,index)=>!existing.some(label=>rule.rx.test(label))&&
+      !candidates.slice(0,index).some(previous=>previous.rx.test(R.norm(rule.title))));
     const picker=tag('details','protocol-picker'),summary=tag('summary','',existing.length?'Outras queixas do protocolo':'Selecionar queixa do protocolo');
     const list=tag('div','protocol-options');picker.append(summary,list);
     // Na entrevista ginecológica, a fala da paciente é um registro literal.
@@ -193,12 +206,14 @@
   }
   function display(p){
     const model=pages.get(p);if(!model)return;
-    const {page,box}=model,ctx=ESFExames.context(p),text=inputText(p,page),items=activeDecisions(p,text,ctx);
+    const {page,box}=model,ctx=ESFExames.context(p),text=inputText(p,page),items=activeDecisions(p,text,ctx,true);
     const stamp=JSON.stringify(items);
     if(model.stamp===stamp)return;model.stamp=stamp;
     box.replaceChildren();box.hidden=!items.length;
     for(const [index,item] of items.entries()){
+      if(item.prenatal2026){box.append(window.Prenatal2026.renderAdvice(item));continue;}
       const section=tag('article','care-item');
+      if(items.some(update=>update.prenatal2026))section.append(tag('small','','Orientação do modelo anterior'));
       section.append(tag('h3','',item.title));
       if(item.dengue){
         const grid=tag('div','g3');
