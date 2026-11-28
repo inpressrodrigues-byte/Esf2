@@ -210,10 +210,23 @@
     const stamp=JSON.stringify(items);
     if(model.stamp===stamp)return;model.stamp=stamp;
     box.replaceChildren();box.hidden=!items.length;
+    const currentCards=new Map();
+    const previousTitles={
+      'tontura, desmaio ou fraqueza':'desmaio, tontura e fraqueza',
+      'pirose ou azia':'pirose e azia',
+      'dor abdominal ou colicas':'dor abdominal e colicas',
+      'constipacao ou flatulencia':'constipacao e flatulencia',
+      'queixa urinaria':'queixas urinarias ou itu'
+    };
     for(const [index,item] of items.entries()){
-      if(item.prenatal2026){box.append(window.Prenatal2026.renderAdvice(item));continue;}
+      if(item.prenatal2026){
+        const card=window.Prenatal2026.renderAdvice(item);
+        currentCards.set(R.norm(item.title),card);box.append(card);continue;
+      }
+      const title=R.norm(item.title).replace(/ na gestacao$/,'');
+      const topic=item.action==='corrimento'?'corrimento vaginal':previousTitles[title]||title;
+      const current=currentCards.get(topic);
       const section=tag('article','care-item');
-      if(items.some(update=>update.prenatal2026))section.append(tag('small','','Orientação do modelo anterior'));
       section.append(tag('h3','',item.title));
       if(item.dengue){
         const grid=tag('div','g3');
@@ -227,7 +240,8 @@
       }
       if(item.priority)section.append(tag('p','care-priority',item.priority));
       line(section,'Medicação prevista no protocolo',item.medication);
-      line(section,'Conduta',item.care);line(section,'Tratamento / manejo',item.treatment);line(section,'Exames e avaliação',item.exams);
+      line(section,'Conduta',item.care);line(section,'Tratamento / manejo',item.treatment);
+      line(current||section,'Exames e avaliação',item.exams);
       if(item.note)section.append(tag('p','care-note',item.note));
       const links=tag('div','care-links');
       for(const ref of item.refs||[]){
@@ -241,10 +255,16 @@
           if(!ESFExames.cart(p).some(x=>x.kit===item.kit))ESFExames.build(p,item.kit);
           ESFExames.open(p,item.kit);
         };
-        section.append(order);
+        (current||section).append(order);
       }
-      if(item.action){const b=tag('button','btn btn-s',item.action==='corrimento'?'Avaliar corrimento':item.action==='contracepcao'?'Avaliar método contraceptivo':'Abrir exames e seguimento');b.type='button';b.onclick=()=>navigate(p,item.action);section.append(b);}
-      if(index>0&&item.kit?.startsWith('pn')){const more=tag('details');more.append(tag('summary','',item.title),section);box.append(more);}else box.append(section);
+      if(item.action){const b=tag('button','btn btn-s',item.action==='corrimento'?'Avaliar corrimento':item.action==='contracepcao'?'Avaliar método contraceptivo':'Abrir exames e seguimento');b.type='button';b.onclick=()=>navigate(p,item.action);(current||section).append(b);}
+      if(current){
+        const more=tag('details','care-previous');
+        more.append(tag('summary','','Consultar orientação anterior'),section);
+        current.append(more);
+      }else if(index>0&&item.kit?.startsWith('pn')){
+        const more=tag('details');more.append(tag('summary','',item.title),section);box.append(more);
+      }else box.append(section);
     }
   }
   function disclosure(node,label,cls){

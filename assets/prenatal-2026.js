@@ -266,7 +266,8 @@
       const pending=[...SeguimentoAPS.pedidos(current)].filter(([key])=>!results.has(key)).map(([,req])=>req.nome+' · '+dateLabel(req.dataPedido));
       const expanded=[...summary.querySelectorAll('details[open]')].map(item=>item.querySelector('summary')?.textContent);
       summary.replaceChildren();
-      row(summary,'IG e DPP',gestation&&due?gestation+' · '+due:'Preencha a DUM ou confira a datação.');
+      const trimester=byId('pnc-trim-big')?.textContent;
+      row(summary,'IG e DPP',gestation&&due?[gestation,due,trimester==='—'?'':trimester].filter(Boolean).join(' · '):'Preencha a DUM ou confira a datação.');
       if(maternity)row(summary,'Maternidade de referência',maternity);
       if(pastRisk)row(summary,'Último risco registrado',pastRisk);
       if(referral)row(summary,'Encaminhamento em acompanhamento',referral);
@@ -327,6 +328,7 @@
     label.append(status);edit.append(label);
     box.append(body,edit,reference(16,'Datação e prontuário · p. 16'));
     byId('pnc-2').closest('.pg').querySelector('.tabs').before(box);
+    byId('pnc-ig-banner').hidden=true;
     box.dataset.prenatalFollowup='';
   }
   function dating(p) {
@@ -569,7 +571,6 @@
       const riskBox = panel('Estratificação e vinculação assistencial');
       riskBox.append(node('p','Confirme a maternidade de referência na abertura e reavalie o risco em todas as consultas.'));
       row(riskBox,'Mudança em raça/cor','Autodeclaração parda, isoladamente, mantém o risco habitual. O critério de risco intermediário se aplica à autodeclaração preta.');
-      if(prefix==='pna') row(riskBox,'Comparação','A classificação automática abaixo ainda usa a 4ª edição. Confira os critérios de 2026 antes de definir a conduta.');
       for (const [title,page,followup,criteria] of risk) {
         const group = node('details');
         group.append(node('summary',title),node('p',followup),listOf(criteria),reference(page));
@@ -580,7 +581,17 @@
       flow.append(reference(86,'Encaminhamento na EAP'),reference(87,'Encaminhamento na ESF'));
       riskBox.append(flow);
       riskReview(prefix,riskBox);
-      if (prefix === 'pna') {document.getElementById('pna-risco-automatico').before(riskBox);preeclampsia(riskBox);}
+      if (opening) {
+        const card=byId('pna-risco-automatico').closest('.card');
+        const previous=node('details');
+        previous.className='ux-clinical-details';
+        previous.append(node('summary','Consultar classificação e critérios anteriores'));
+        const heading=card.querySelector(':scope > .ct');
+        const fields=[...card.children].filter(child=>child!==heading);
+        previous.append(...fields);
+        card.append(riskBox,previous);
+        preeclampsia(riskBox);
+      }
       else (document.getElementById('pnc-risco-reavaliado')?.parentElement || document.getElementById(examPane)).before(riskBox);
       medicationEditor(prefix);
       const shortcut=node('button','Preparar exames de 2026');

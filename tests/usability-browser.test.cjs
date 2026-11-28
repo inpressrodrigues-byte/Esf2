@@ -25,6 +25,8 @@ async function main(){try{
   assert.match(await page.locator('#ux-risk-state').textContent(),/Completude a conferir/);
   await page.evaluate(()=>{document.querySelector('#pna-comorbidades-list [data-comorb="has"]').checked=true;avaliarProtocolosPna();document.querySelector('[aria-controls="pna-5"]').click();});
   assert.match(await page.locator('#pna-risco-automatico').textContent(),/ALTO RISCO/);assert.equal(await page.locator('input[name="risco-pna"]:visible').count(),0);
+  assert.equal(await page.locator('#pna-risco-automatico').isVisible(),false);
+  await page.getByText('Consultar classificação e critérios anteriores',{exact:true}).click();
   await page.screenshot({path:path.join(out,'usabilidade-risco-desktop.png')});
  });
  await check('Revisão perde validade quando os dados mudam; origem leva ao campo correto',async()=>{
@@ -162,8 +164,12 @@ async function main(){try{
   assert.equal(await page.locator('#ux-admin-run-test').isDisabled(),true);assert.equal(await page.locator('#ux-admin-test-tab').getAttribute('hidden'),'');
   await page.evaluate(()=>{PERMISSOES_ATUAIS.usar_modo_teste=true;aplicarPermissoesInterface();});
  });
- await check('Referências e documentos recolhem sem ocultar a conduta nem alterar o formulário',async()=>{
+ await check('A edição vigente abre primeiro; condutas anteriores e documentos podem ser consultados',async()=>{
   await page.evaluate(()=>{go('pn-abertura');document.querySelector('[aria-controls="pna-5"]').click();});
+  const previous=page.getByText('Consultar classificação e critérios anteriores',{exact:true});
+  await previous.evaluate(e=>{e.parentElement.open=false;});
+  assert.equal(await page.locator('#pna-pn26-risk-result').isVisible(),true);
+  await previous.click();
   assert.equal(await page.locator('#pna-risco-conduta .alert').isVisible(),true);
   await page.locator('.ux-risk-references summary').click();assert.equal(await page.locator('#ux-risk-references').getAttribute('open'),'');
   assert.equal(await page.locator('#pna-dmg-doc-status').isVisible(),false);

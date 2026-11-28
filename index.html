@@ -7,8 +7,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght=400;500;600&family=DM+Mono:wght=400;500&display=swap" rel="stylesheet">
-<script defer src="vendor/pdf-lib.min.js"></script>
-<script defer src="assets/modelos.js"></script>
 <script defer src="assets/sinan-sifilis-adquirida.js"></script>
 <script defer src="assets/sinan-geometria.js"></script>
 <script defer src="assets/sinan-investigacao.js"></script>
@@ -98,6 +96,18 @@ function carregarScriptComLimite(src,timeout=7000){
     s.src=src;s.async=true;s.onload=()=>{clearTimeout(timer);resolve(src)};s.onerror=()=>{clearTimeout(timer);s.remove();reject(new Error('Bloqueado ou indisponível: '+src))};document.head.appendChild(s);
   });
 }
+const dependenciasPDF=new Map();
+function carregarDependenciaPDF(src,disponivel){
+  if(disponivel())return Promise.resolve();
+  if(!dependenciasPDF.has(src)) dependenciasPDF.set(src,carregarScriptComLimite(src,20000).then(()=>{
+    if(!disponivel())throw new Error('Não foi possível carregar '+src+'.');
+  }).catch(erro=>{dependenciasPDF.delete(src);throw erro;}));
+  return dependenciasPDF.get(src);
+}
+function carregarModelosPDF(){
+  return carregarDependenciaPDF('assets/modelos.js',()=>!!window.SINAN_MODELOS_ESPECIFICOS_BASE64);
+}
+
 async function carregarDependenciaRede(nome,teste){
   if(teste())return true;
   for(const src of DEPENDENCIAS_REDE[nome]||[]){try{await carregarScriptComLimite(src);if(teste())return true}catch(e){console.warn(e.message)}}
@@ -1426,7 +1436,7 @@ body.sidebar-collapsed .dev-nav{display:none}
     <div class="tab on" onclick="tab(this,'pnc-1')">1 · Identificação</div>
     <div class="tab" onclick="tab(this,'pnc-2')">2 · IG / Queixas</div>
     <div class="tab" onclick="tab(this,'pnc-3')">3 · Exame Físico</div>
-    <div class="tab" onclick="tab(this,'pnc-4')">4 · Exames / Vacinas / Interpretação</div>
+    <div class="tab" onclick="tab(this,'pnc-4')">4 · Resultados e vacinas</div>
     <div class="tab" onclick="tab(this,'pnc-6')">5 · Evolução SOAP</div>
   </div>
 
@@ -2520,7 +2530,7 @@ body.sidebar-collapsed .dev-nav{display:none}
         <div class="anat-side">
           <div class="anat-side-label">Vagina e Vulva</div>
           <div id="mapa-vagina" style="position:relative;width:min(100%,400px);aspect-ratio:800/704;background:#fde8f0;border:1px solid #f0bad0;border-radius:8px;overflow:hidden">
-            <img src="img/anatomia-vulva-vagina.jpg" alt="Anatomia da vagina e vulva (fonte: National Cancer Institute)" style="width:100%;height:100%;object-fit:contain;display:block" referrerpolicy="no-referrer" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src='https://www.ncbi.nlm.nih.gov/books/NBK65885.1/bin/CDR0000742480.jpg';}">
+            <img loading="lazy" src="img/anatomia-vulva-vagina.jpg" alt="Anatomia da vagina e vulva (fonte: National Cancer Institute)" style="width:100%;height:100%;object-fit:contain;display:block" referrerpolicy="no-referrer" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src='https://www.ncbi.nlm.nih.gov/books/NBK65885.1/bin/CDR0000742480.jpg';}">
             <button type="button" class="vagina-zone" style="left:42%;top:13%;width:16%;height:14%" data-zona="Clitóris" onclick="vaginaMapaClick(event,this)" title="Clitóris"></button>
             <button type="button" class="vagina-zone" style="left:22%;top:25%;width:24%;height:48%" data-zona="Lábio maior direito" onclick="vaginaMapaClick(event,this)" title="Lábio maior direito"></button>
             <button type="button" class="vagina-zone" style="left:54%;top:25%;width:24%;height:48%" data-zona="Lábio maior esquerdo" onclick="vaginaMapaClick(event,this)" title="Lábio maior esquerdo"></button>
@@ -3829,7 +3839,7 @@ body.sidebar-collapsed .dev-nav{display:none}
         <div class="f span3"><label for="sinan-esp-campos">Campos específicos da ficha selecionada</label><textarea id="sinan-esp-campos" placeholder="O sistema preenche os dados gerais. Use este espaço para registrar campos próprios do agravo até a ficha específica estar calibrada para sobreimpressão."></textarea></div>
       </div>
       <div class="brow">
-        <button class="btn btn-p" type="button" onclick="gerarFichaSinanEspecifica()">Gerar ficha específica preenchida</button>
+        <button class="btn btn-s" type="button" onclick="document.querySelector('#pg-sinan .tab[aria-controls=sinan-5]')?.click()">Ir para conferência</button>
         <button class="btn btn-s" type="button" onclick="sinanGerarChecklistEspecifica()">Gerar checklist da ficha específica</button>
       </div>
       <div id="sinan-checklist-especifica" style="margin-top:10px"></div>
@@ -4398,6 +4408,7 @@ async function sinanBuscarCep(){
 function sinanB64Bytes(b64){const bin=atob(b64),out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out}
 async function sinanObterModeloEspecifico(f){
   if(!f||f.id==='individual-geral')throw new Error('Selecione uma ficha específica do agravo. A ficha geral antiga não será mais usada.');
+  await carregarModelosPDF();
   const embutido=window.SINAN_MODELOS_ESPECIFICOS_BASE64?.[f.id];
   if(embutido)return {bytes:sinanB64Bytes(embutido),fallback:false};
   const cacheKey='esf_sinan_modelo_especifico_'+f.id;
@@ -4425,7 +4436,7 @@ async function gerarFichaSinanEspecifica(){
       throw new Error('O modelo de sífilis adquirida traz “Não se aplica” impresso no campo Gestante. Confira o agravo e a ficha de sífilis em gestante antes de gerar.');
     }
     if(f.id==='sifilis-adquirida' && sinanRevisaoLegado && !confirm('Este rascunho foi salvo na versão que podia sugerir resultados e data de coleta automaticamente. Você conferiu os dois testes de sífilis e a data de coleta com o registro original?'))return;
-    if(!window.PDFLib?.PDFDocument)throw new Error('O gerador de PDF não foi carregado.');
+    await carregarPdfLibPN();
     const modelo=await sinanObterModeloEspecifico(f);
     const {PDFDocument,StandardFonts,rgb}=window.PDFLib,pdf=await PDFDocument.load(modelo.bytes),pages=pdf.getPages(),font=await pdf.embedFont(StandardFonts.Helvetica),bold=await pdf.embedFont(StandardFonts.HelveticaBold),color=rgb(.02,.08,.32);
     if(f.id==='sifilis-adquirida')sinanDesenharSifilisAdquirida(pdf,pages,font,bold,color,f);
@@ -7816,7 +7827,7 @@ function ativarAbaCalibradorDoc(doc){
   pg.querySelectorAll('.tp').forEach(t=>t.classList.remove('on'));document.getElementById(cfg.tp)?.classList.add('on');
   pg.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',(t.getAttribute('onclick')||'').includes(cfg.tp)));
 }
-function abrirCalibradorDoc(doc){if(!exigirPermissao('editar_protocolos'))return;go('editor');const d=document.getElementById(`${doc}-calibrador`);if(!d)return;d.open=true;setTimeout(()=>{atualizarCalibradorDoc(doc);d.scrollIntoView({behavior:'smooth',block:'start'});document.getElementById(`${doc}-cal-page`)?.scrollIntoView({behavior:'smooth',block:'nearest',inline:'center'});},40)}
+async function abrirCalibradorDoc(doc){if(!exigirPermissao('editar_protocolos'))return;go('editor');const d=document.getElementById(`${doc}-calibrador`);if(!d)return;d.open=true;try{await carregarModelosPDF()}catch(erro){showToast('Modelo de PDF indisponível. Tente novamente.');return;}setTimeout(()=>{atualizarCalibradorDoc(doc);d.scrollIntoView({behavior:'smooth',block:'start'});document.getElementById(`${doc}-cal-page`)?.scrollIntoView({behavior:'smooth',block:'nearest',inline:'center'});},40)}
 function fecharCalibradorDoc(doc){const d=document.getElementById(`${doc}-calibrador`);if(d)d.open=false}
 function resetarCalibradorDoc(doc){try{localStorage.removeItem(DOC_CAL_KEYS[doc])}catch(e){}atualizarCalibradorDoc(doc);showToast('Calibração restaurada.')}
 let DOC_CAL_DRAG_ACTIVE=false;
@@ -7843,7 +7854,8 @@ document.addEventListener('pointerdown',iniciarArrasteDocCal);
 document.addEventListener('mousedown',iniciarArrasteDocCal);
 async function gerarPdfERSM() {
   if(!exigirPermissao('gerar_documentos'))return;
-  if (!window.PDFLib) { alert('Nao foi possivel carregar o gerador de PDF. Verifique a conexao com a internet e tente novamente.'); return; }
+  try { await Promise.all([carregarPdfLibPN(),carregarModelosPDF()]); }
+  catch(erro){alert('Não foi possível carregar os arquivos do ERSM. Tente novamente.');return;}
   calcERSM();
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
   const pdfBase = window.ERSM_PDF_LIMPO_BASE64;
@@ -8377,7 +8389,8 @@ async function gerarIVCF20PDF(){
   if(!exigirPermissao('gerar_documentos'))return;
   const status=document.getElementById('ivcf20-pdf-status');if(status)status.textContent='Gerando...';
   try{
-    if(!window.PDFLib||!window.IVCF20_MODELO_BASE64)throw new Error('Modelo oficial do IVCF-20 não carregado.');
+    await Promise.all([carregarPdfLibPN(),carregarModelosPDF()]);
+    if(!window.IVCF20_MODELO_BASE64)throw new Error('Modelo oficial do IVCF-20 não carregado.');
     const doc=await PDFLib.PDFDocument.load(ersmBase64ToUint8Array(window.IVCF20_MODELO_BASE64)),page=doc.getPages()[0],font=await doc.embedFont(PDFLib.StandardFonts.HelveticaBold),azul=PDFLib.rgb(.05,.18,.48);
     const x=(field,px,py,size=8)=>{const p=docCalPdfPoint('ivcf',field,'check',px,py);page.drawText('X',{x:p.x,y:p.y,size,font,color:azul})};
     const escolha=(id,y)=>{if(val(id)==='')return;const v=Number(val(id));x(id,v>0?184:237,y)};
@@ -8952,10 +8965,12 @@ function coletarDadosModulo(prefix){
   return dados;
 }
 function restaurarDadosModulo(prefix,dados){
+  if(prefix==='hip'&&!dados?.['hip-pa-atual']&&dados?.['hip-pa'])dados={...dados,'hip-pa-atual':dados['hip-pa']};
   const pagina=document.getElementById('pg-'+moduloPorPrefixo(prefix)?.page), controles=window.ESFUsability?.legacyControls(prefix)||pagina?.querySelectorAll('input,select,textarea')||[];
   window.ESFUsability?.beforeRestore(pagina);
   if(prefix==='pu')window.FluxoAPS?.prepararHistoricoInfantil(dados);
   Object.entries(dados||{}).forEach(([id,v])=>{const el=id.startsWith('@')?controles[Number(id.slice(1))]:document.getElementById(id);if(!el)return;if(typeof v==='object'&&v!==null&&'checked'in v){el.checked=!!v.checked;}else atribuirValorCadastro(el,v??'');});
+  if(prefix==='vd')sincronizarCuidadorVD();
   window.ESFUsability?.restore(pagina,dados?.__interface);
   const campoCpf=document.getElementById(prefix+'-cpf');if(campoCpf)campoCpf.dataset.cpfCarregado=normalizarCPF(campoCpf.value);
   window.EntrevistaAPS?.atualizar(prefix);
@@ -8967,7 +8982,7 @@ function restaurarDadosModulo(prefix,dados){
   if(prefix==='prev'){idadePrev();prevVerificaIdade();prevMostraResultadoDetalhe();prevAlertaAdequab();prevAlertaAtipias();}
   if(prefix==='id')idadeIdoso();
   if(prefix==='sm'){idadeSM();calcERSM();}
-  if(prefix==='vd')setTimeout(()=>{atualizarDispositivosVD();Object.entries(dados||{}).forEach(([id,v])=>{const el=document.getElementById(id);if(!el)return;if(typeof v==='object'&&v!==null&&'checked'in v)el.checked=!!v.checked;else el.value=v??''});calcularEscalasVD();classificarRiscoVD();},0);
+  if(prefix==='vd')setTimeout(()=>{atualizarDispositivosVD();Object.entries(dados||{}).forEach(([id,v])=>{const el=document.getElementById(id);if(!el)return;if(typeof v==='object'&&v!==null&&'checked'in v)el.checked=!!v.checked;else el.value=v??''});sincronizarCuidadorVD();calcularEscalasVD();atualizarTipoVisitaVD();},0);
   if(MODULOS_CLINICOS?.[prefix])setTimeout(()=>avaliarPrioridadeModulo(prefix),0);
   setTimeout(()=>avaliarVacinasModulo(prefix),0);
 }
@@ -10374,18 +10389,7 @@ async function gerarFichaRosa() {
   st.style.color='var(--tx2)'; st.textContent='Gerando sobreimpressao A4...';
 
   try {
-    async function carregarPdfLib(){
-      if(window.PDFLib?.PDFDocument)return;
-      const fontes=['pdf-lib.min.js','https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js'];
-      for(const src of fontes){
-        try{
-          await new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Falha ao carregar '+src));document.head.appendChild(s)});
-          if(window.PDFLib?.PDFDocument)return;
-        }catch(e){console.warn(e)}
-      }
-      throw new Error('O gerador da Ficha Rosa não foi carregado. Verifique a internet e recarregue a página.');
-    }
-    await carregarPdfLib();
+    await Promise.all([carregarPdfLibPN(),carregarModelosPDF()]);
     const {PDFDocument, rgb, StandardFonts} = window.PDFLib;
 
     function b64ToBytes(b64){
@@ -11243,7 +11247,7 @@ async function gerarPDFVisitaDomiciliar(){
 // Visita domiciliar 2.0: roteiro por etapas, campos condicionais, risco em 4 dimensões e PDF enxuto.
 const VD_TIPOS_VISITA=[['rotina','Rotina/acompanhamento'],['primeira','Primeira visita'],['acamado','Acamado/restrito ao leito'],['pos-alta','Pós-alta hospitalar'],['ferida','Curativo/LPP/ferida'],['dispositivo','Sonda/dispositivo'],['idoso-fragil','Idoso frágil'],['busca-ativa','Busca ativa'],['cuidador','Cuidador sobrecarregado'],['social','Condição social/vulnerabilidade']];
 function vdField(id,label,t='text',opts=[]){const full=`vd-${id}`,ev=t==='textarea'?'oninput':'onchange';if(t==='textarea')return`<div class="f span2"><label>${label}</label><textarea id="${full}" ${ev}="classificarRiscoVD();validarVisitaDomiciliar()"></textarea></div>`;if(t==='select')return`<div class="f"><label>${label}</label><select id="${full}" onchange="classificarRiscoVD();validarVisitaDomiciliar()"><option value="">—</option>${opts.map(o=>`<option>${escTR(o)}</option>`).join('')}</select></div>`;return`<div class="f"><label>${label}</label><input id="${full}" type="${t}" oninput="classificarRiscoVD();validarVisitaDomiciliar()"></div>`}
-function vdStep(titulo,sub,conteudo,show='',open=true){return`<details class="vd-step vd-conditional" ${open?'open':''} ${show?`data-vd-show="${show}"`:''}><summary><span>${titulo}</span>${sub?`<small>${sub}</small>`:''}</summary><div class="vd-step-body">${conteudo}</div></details>`}
+function vdStep(titulo,sub,conteudo,show='',open=!show){return`<details class="vd-step vd-conditional" ${open?'open':''} ${show?`data-vd-show="${show}"`:''}><summary><span>${titulo}</span>${sub?`<small>${sub}</small>`:''}</summary><div class="vd-step-body">${conteudo}</div></details>`}
 function vdCheck(id,label){return`<label class="soft-check"><input type="checkbox" id="vd-${id}" onchange="classificarRiscoVD();validarVisitaDomiciliar()">${label}</label>`}
 function vdInsumosTable(){return`<div class="vd-panel-table"><table class="vd-table"><thead><tr><th>Item</th><th>Tem em casa</th><th>Suficiente</th><th>Quem fornece</th><th>Solicitar</th><th>Obs.</th></tr></thead><tbody>${VD_INSUMOS.map(x=>`<tr data-insumo="${escTR(x)}"><td>${escTR(x)}</td><td><select class="vd-insumo-tem" onchange="classificarRiscoVD();validarVisitaDomiciliar()"><option>Sim</option><option>Não</option><option>Parcial</option></select></td><td><select class="vd-insumo-suf" onchange="classificarRiscoVD();validarVisitaDomiciliar()"><option>Sim</option><option>Não</option><option>Parcial</option></select></td><td><input class="vd-insumo-forn"></td><td><select class="vd-insumo-solicitar" onchange="classificarRiscoVD();validarVisitaDomiciliar()"><option>Não</option><option>Sim</option></select></td><td><input class="vd-insumo-obs"></td></tr>`).join('')}</tbody></table></div>`}
 function visitaDomiciliarExtraHtml(p){
@@ -11252,29 +11256,32 @@ function visitaDomiciliarExtraHtml(p){
     <div class="alert alert-i"><strong>Visita domiciliar:</strong> roteiro inteligente para registro assistencial. O sistema apoia a avaliação e não substitui julgamento profissional, protocolos municipais ou fluxos locais.</div>
     <input type="hidden" id="vd-tipo-visita">
     <div class="vd-step" open><summary><span>Tipo de visita</span><small>Escolha para mostrar só os campos relevantes</small></summary><div class="vd-step-body"><div class="vd-type-grid">${tipos}</div></div></div>
-    ${vdStep('Etapa 1 — Pré-visita','organização antes de sair para o domicílio',`<div class="module-form-grid">${vdField('motivo','Motivo da visita','textarea')}${vdField('objetivo-visita','Objetivo da visita','textarea')}${vdField('acs','ACS responsável')}${vdField('familia','Família / núcleo familiar')}${vdField('responsavel-familiar','Responsável familiar')}${vdField('sexo','Sexo','select',['Feminino','Masculino','Outro / não informado'])}${vdField('cuidador','Cuidador principal')}${vdField('parentesco-cuidador','Parentesco do cuidador')}${vdField('telefone-cuidador','Telefone do cuidador')}${vdField('ultima-visita','Última visita domiciliar','date')}${vdField('materiais','Materiais necessários antes da visita','textarea')}${vdField('pre-obs','Observações antes da visita','textarea')}</div>`)}
+    ${vdStep('Etapa 1 — Pré-visita','organização antes de sair para o domicílio',`<div class="module-form-grid">${vdField('motivo','Motivo da visita','textarea')}${vdField('objetivo-visita','Objetivo da visita','textarea')}${vdField('acs','ACS responsável')}${vdField('familia','Família / núcleo familiar')}${vdField('responsavel-familiar','Responsável familiar')}${vdField('sexo','Sexo','select',['Feminino','Masculino','Outro / não informado'])}${vdField('cuidador','Cuidador principal')}${vdField('parentesco-cuidador','Parentesco do cuidador')}${vdField('telefone-cuidador','Telefone do cuidador')}${vdField('ultima-visita','Última visita domiciliar','date')}${vdField('materiais','Materiais necessários antes da visita','textarea')}${vdField('pre-obs','Observações antes da visita','textarea')}</div>`,'',false)}
     ${vdStep('Etapa 2 — Avaliação rápida do paciente','estado geral, sinais e dependência',`<div class="module-form-grid">${vdField('queixa','Queixa principal / demanda da família','textarea')}${vdField('historia','História e contexto da visita','textarea')}${vdField('estado-geral','Estado geral','select',['BEG','REG','MEG','Sonolento','Confuso','Rebaixado'])}${vdField('consciencia','Nível de consciência','select',['Lúcido/orientado','Sonolento','Confuso','Rebaixado'])}${vdField('comunicacao','Comunicação','select',['Preservada','Dificuldade parcial','Não verbal / muito limitada'])}${vdField('dor','Dor referida','textarea')}${vdField('acamado','Paciente acamado','select',['Não','Sim','Restrito ao leito parcialmente'])}${vdField('restrito-domicilio','Restrito ao domicílio','select',['Não','Sim','Parcial'])}${vdField('mobilidade','Mobilidade','select',['Deambula sem auxílio','Deambula com auxílio','Cadeirante','Restrito ao leito','Acamado'])}${vdField('adl','Grau de dependência','select',['Independente','Dependência parcial','Dependência total'])}${vdField('eliminacoes','Eliminações','textarea')}${vdField('sono','Sono/repouso','textarea')}${vdField('higiene','Higiene','textarea')}${vdField('dieta','Alimentação/hidratação','textarea')}${vdField('glicemia','Glicemia capilar','number')}${vdField('peso','Peso (kg)','number')}${vdField('altura','Altura (cm)','number')}${vdField('imc','IMC','number')}${vdField('panturrilha','Circunferência da panturrilha, se idoso (cm)','number')}${vdField('vitais-obs','Observações dos sinais vitais','textarea')}</div>`)}
     ${vdStep('Etapa 3 — Acamado / restrito ao leito','pele, LPP, decúbito e segurança',`<div class="check-row">${vdCheck('decubito-mudanca','Mudança de decúbito orientada/realizada')}${vdCheck('colchao-adequado','Colchão adequado')}${vdCheck('pele-avaliada','Pele avaliada')}${vdCheck('sacral','Região sacral avaliada')}${vdCheck('calcaneos','Calcâneos avaliados')}${vdCheck('trocanteres','Trocânteres avaliados')}${vdCheck('cotovelos','Cotovelos avaliados')}${vdCheck('vermelhidao','Presença de vermelhidão')}${vdCheck('lpp-presente','Presença de LPP')}${vdCheck('fralda','Uso de fralda')}${vdCheck('broncoaspiracao','Risco de broncoaspiração')}${vdCheck('cuidador-presente','Cuidador presente')}${vdCheck('cuidador-orientado','Cuidador orientado')}</div><div class="module-form-grid">${vdField('decubito','Frequência/observações da mudança de decúbito','textarea')}${vdField('transferencia','Senta, levanta e transferência','textarea')}${vdField('fraldas','Fralda/trocas/dermatite associada à incontinência','textarea')}${vdField('pele','Pele, lesões e risco de LPP','textarea')}</div>`,'acamado,idoso-fragil')}
     ${vdStep('Etapa 3 — Pós-alta hospitalar','transição do cuidado',`<div class="module-form-grid">${vdField('alta-data','Data da alta','date')}${vdField('alta-servico','Hospital/serviço de origem')}${vdField('alta-motivo','Motivo da internação','textarea')}${vdField('alta-orientacoes','Orientações recebidas na alta','textarea')}${vdField('alta-receita','Receita conferida','select',['Sim','Não','Não disponível'])}${vdField('alta-retornos','Exames/retornos agendados','textarea')}${vdField('alta-dispositivo','Curativo/dispositivo após alta','textarea')}${vdField('alta-alertas','Sinais de alerta presentes','textarea')}${vdField('alta-equipe','Necessidade de avaliação da equipe','textarea')}</div>`,'pos-alta')}
     ${vdStep('Etapa 3 — Curativo / LPP / ferida','avaliação estruturada da lesão',`<div class="module-form-grid">${vdField('ferida-local','Local da ferida')}${vdField('ferida-tipo','Tipo de ferida','select',['Lesão por pressão','Venosa','Arterial','Diabética','Traumática','Cirúrgica','Queimadura','Outra'])}${vdField('ferida-lpp-estagio','Se LPP, estágio','select',['Estágio 1','Estágio 2','Estágio 3','Estágio 4','Não classificável','Lesão tissular profunda','Não se aplica'])}${vdField('ferida-tamanho','Tamanho aproximado')}${vdField('ferida-bordas','Bordas')}${vdField('ferida-leito','Leito da ferida','textarea')}${vdField('ferida-exsudato','Exsudato','select',['Ausente','Pouco','Moderado','Intenso'])}${vdField('ferida-odor','Odor','select',['Ausente','Leve','Forte'])}${vdField('ferida-dor','Dor')}${vdField('ferida-pele','Pele ao redor','textarea')}${vdField('ferida-cobertura','Cobertura utilizada')}${vdField('ferida-frequencia','Frequência de troca')}${vdField('ferida-quem','Quem realiza o curativo')}${vdField('ferida-evolucao','Evolução em relação à última visita','select',['Melhorou','Piorou','Manteve','Primeira avaliação'])}${vdField('ferida-foto','Autorização para foto','select',['Não','Sim'])}${vdField('feridas','Resumo livre de feridas/LPP','textarea')}</div>`,'ferida,acamado')}
     ${vdStep('Etapa 3 — Sondas e dispositivos','cards por dispositivo marcado',`<div class="check-row">${VD_DISPOSITIVOS.map(x=>`<label class="soft-check"><input type="checkbox" class="vd-device" value="${escTR(x)}" onchange="atualizarDispositivosVD();classificarRiscoVD();validarVisitaDomiciliar()">${escTR(x)}</label>`).join('')}</div><div id="vd-device-details"></div><div id="vd-dispositivos-detalhes"></div>`,'dispositivo,ferida,acamado,pos-alta')}
-    ${vdStep('Etapa 4 — Reconciliação medicamentosa','conferência de uso, horários e segurança',`<div class="brow"><button type="button" class="btn btn-s" onclick="adicionarMedicamentoVD()">Adicionar medicação</button><button type="button" class="btn btn-s" onclick="atualizarAlertasMedicamentosVD()">Conferir medicações</button></div><div class="vd-panel-table"><table class="vd-table"><thead><tr><th>Nome</th><th>Dose informada</th><th>Horário</th><th>Via</th><th>Quem administra</th><th>Tem em casa</th><th>Uso conforme receita</th><th>Receita conferida</th><th>Está acabando</th><th>Obs.</th><th></th></tr></thead><tbody id="vd-med-body"></tbody></table></div><div id="vd-med-alertas" class="alert alert-i" style="margin-top:8px">Adicione medicações para conferir riscos de uso e organização.</div>`)}
+    ${vdStep('Etapa 4 — Reconciliação medicamentosa','conferência de uso, horários e segurança',`<div class="brow"><button type="button" class="btn btn-s" onclick="adicionarMedicamentoVD()">Adicionar medicação</button><button type="button" class="btn btn-s" onclick="atualizarAlertasMedicamentosVD()">Conferir medicações</button></div><div class="vd-panel-table"><table class="vd-table"><thead><tr><th>Nome</th><th>Dose informada</th><th>Horário</th><th>Via</th><th>Quem administra</th><th>Tem em casa</th><th>Uso conforme receita</th><th>Receita conferida</th><th>Está acabando</th><th>Obs.</th><th></th></tr></thead><tbody id="vd-med-body"></tbody></table></div><div id="vd-med-alertas" class="alert alert-i" style="margin-top:8px">Adicione medicações para conferir riscos de uso e organização.</div>`,'',false)}
     ${vdStep('Etapa 5 — Alimentação e sondas','abre alerta se houver risco de broncoaspiração',`<div class="module-form-grid">${vdField('alimentacao-via','Via de alimentação','select',['Oral','SNE / SNG','Gastrostomia','Jejunostomia','Parenteral','Mista'])}${vdField('sonda-tipo','Tipo de sonda/dispositivo alimentar','select',['Não utiliza / não avaliado','SNE','SNG','Gastrostomia','Jejunostomia','Outra'])}${vdField('sonda-data','Data de instalação/troca','date')}${vdField('sonda-formula','Fórmula/dieta utilizada')}${vdField('sonda-volume','Volume por horário')}${vdField('sonda-horarios','Horários / frequência')}${vdField('sonda-agua','Água antes/depois / lavagem')}${vdField('sonda-metodo','Método','select',['Bolus','Gravitacional','Bomba','Outro','Não avaliado'])}${vdField('sonda-cabeceira','Posição durante administração','select',['Cabeceira elevada','Cabeceira inadequada','Não avaliado'])}${vdField('sonda-quem','Quem administra')}${vdField('sonda-prescricao','Prescrição nutricional conferida','select',['Sim','Não','Não disponível'])}${vdField('sonda-vomitos','Náuseas/vômitos','select',['Não','Sim'])}${vdField('sonda-distensao','Distensão abdominal','select',['Não','Sim'])}${vdField('sonda-diarreia','Diarreia','select',['Não','Sim'])}${vdField('sonda-constipacao','Constipação','select',['Não','Sim'])}${vdField('sonda-engasgo','Tosse/engasgo durante dieta','select',['Não','Sim'])}${vdField('sonda-obstrucao','Obstrução/intercorrência','select',['Não','Sim'])}${vdField('sonda-pele','Pele ao redor da GTT/JTT','textarea')}${vdField('sonda-dieta','Complemento livre sobre alimentação/sonda','textarea')}</div>`,'dispositivo,acamado,idoso-fragil')}
-    ${vdStep('Etapa 6 — Cuidador e família','sobrecarga e rede de apoio',`<div class="module-form-grid">${vdField('cuidador-sozinho','Cuidador cuida sozinho','select',['Não','Sim','Parcial'])}${vdField('cuidador-medicacao','Sabe administrar medicações','select',['Sim','Não','Parcial'])}${vdField('cuidador-dispositivo','Sabe manejar sonda/dispositivo','select',['Sim','Não','Parcial','Não se aplica'])}${vdField('cuidador-higiene','Sabe realizar higiene e mudança de decúbito','select',['Sim','Não','Parcial'])}${vdField('cuidador-sobrecarga-sel','Demonstra cansaço/sobrecarga','select',['Não','Sim'])}${vdField('rede-apoio','Há rede de apoio','select',['Sim','Não','Parcial'])}${vdField('cuidador-avaliacao','Avaliação do cuidador: compreensão, sobrecarga, rede de apoio','textarea')}${vdField('cuidador-plano','Plano para cuidador/família','textarea')}</div><label class="soft-check"><input type="checkbox" id="vd-cuidador-sobrecarga" onchange="classificarRiscoVD();validarVisitaDomiciliar()"> Cuidador sobrecarregado</label>`,'cuidador,acamado,idoso-fragil,social')}
+    ${vdStep('Etapa 6 — Cuidador e família','sobrecarga e rede de apoio',`<div class="module-form-grid">${vdField('cuidador-sozinho','Cuidador cuida sozinho','select',['Não','Sim','Parcial'])}${vdField('cuidador-medicacao','Sabe administrar medicações','select',['Sim','Não','Parcial'])}${vdField('cuidador-dispositivo','Sabe manejar sonda/dispositivo','select',['Sim','Não','Parcial','Não se aplica'])}${vdField('cuidador-higiene','Sabe realizar higiene e mudança de decúbito','select',['Sim','Não','Parcial'])}${vdField('cuidador-sobrecarga-sel','Demonstra cansaço/sobrecarga','select',['Não','Sim'])}${vdField('rede-apoio','Há rede de apoio','select',['Sim','Não','Parcial'])}${vdField('cuidador-avaliacao','Avaliação do cuidador: compreensão, sobrecarga, rede de apoio','textarea')}${vdField('cuidador-plano','Plano para cuidador/família','textarea')}</div><label hidden class="soft-check"><input type="checkbox" id="vd-cuidador-sobrecarga" onchange="classificarRiscoVD();validarVisitaDomiciliar()"> Cuidador sobrecarregado</label>`,'cuidador,acamado,idoso-fragil,social')}
     ${vdStep('Etapa 7 — Ambiente domiciliar','risco ambiental e social separado do risco clínico',`<div class="module-form-grid">${vdField('condicao-moradia','Condição de moradia','select',['Própria','Alugada','Cedida','Situação instável','Outra'])}${vdField('saneamento','Saneamento básico','select',['Adequado','Inadequado','Ausente'])}${vdField('agua','Água tratada','select',['Sim','Não','Parcial'])}${vdField('energia','Energia elétrica','select',['Sim','Não'])}${vdField('acesso-domicilio','Acesso ao domicílio','select',['Adequado','Difícil','Muito difícil'])}${vdField('cama-adequada','Cama adequada','select',['Sim','Não','Parcial'])}${vdField('banheiro-acessivel','Banheiro acessível','select',['Sim','Não','Parcial'])}${vdField('riscos-queda-ambiente','Tapetes/fios/piso/escadas/iluminação','textarea')}${vdField('armazenamento','Armazenamento de medicações/dieta','textarea')}${vdField('acessibilidade','Acessibilidade do domicílio','textarea')}${vdField('escadas','Escadas/barreiras arquitetônicas','select',['Não','Sim'])}${vdField('risco-ambiental','Risco ambiental / higiene / ventilação / animais','textarea')}${vdField('beneficio-social','Benefício/contexto social','textarea')}${vdField('mora-sozinho','Mora sozinho','select',['Não','Sim'])}${vdField('moradores','Número de moradores','number')}</div>`,'social,acamado,idoso-fragil,busca-ativa')}
-    ${vdStep('Etapa 8 — Insumos','faltas essenciais viram pendência',`${vdInsumosTable()}<div class="module-form-grid" style="margin-top:10px"><div class="f"><label for="vd-insumos-suficientes">Suficiência geral de insumos</label><select id="vd-insumos-suficientes" onchange="classificarRiscoVD();validarVisitaDomiciliar()"><option value="">Não avaliado</option><option>Suficientes</option><option>Parcial</option><option>Insuficientes</option></select></div><div class="f span2"><label for="vd-insumos-obs">Solicitações/observações de insumos</label><textarea id="vd-insumos-obs" oninput="validarVisitaDomiciliar()"></textarea></div></div>`)}
-    ${vdStep('Escalas condicionais','aplique só quando fizer sentido',`${escalasVDHtml(p)}<div class="alert alert-i"><strong>Uso sugerido:</strong> acamado/restrito ao leito → Braden + Katz/Barthel; risco de queda → Morse; baixa ingesta/perda de peso → MNA; cuidador sobrecarregado → checklist familiar.</div>`)}
+    ${vdStep('Etapa 8 — Insumos','faltas essenciais viram pendência',`${vdInsumosTable()}<div class="module-form-grid" style="margin-top:10px"><div class="f"><label for="vd-insumos-suficientes">Suficiência geral de insumos</label><select id="vd-insumos-suficientes" onchange="classificarRiscoVD();validarVisitaDomiciliar()"><option value="">Não avaliado</option><option>Suficientes</option><option>Parcial</option><option>Insuficientes</option></select></div><div class="f span2"><label for="vd-insumos-obs">Solicitações/observações de insumos</label><textarea id="vd-insumos-obs" oninput="validarVisitaDomiciliar()"></textarea></div></div>`,'',false)}
+    ${vdStep('Escalas condicionais','aplique só quando fizer sentido',`${escalasVDHtml(p)}<div class="alert alert-i"><strong>Uso sugerido:</strong> acamado/restrito ao leito → Braden + Katz/Barthel; risco de queda → Morse; baixa ingesta/perda de peso → MNA; cuidador sobrecarregado → checklist familiar.</div>`,'',false)}
     ${vdStep('Risco, pendências e plano','revise antes de salvar ou gerar PDF',`<div class="vd-risk-grid" id="vd-risco-dimensoes"></div><div id="vd-risco-painel" class="priority-panel rotina" style="margin-top:10px"><strong>Risco não calculado</strong><small>Preencha a avaliação.</small></div><div class="module-form-grid" style="margin-top:10px"><div class="f"><label for="vd-risco-manual">Risco revisado pelo profissional</label><select id="vd-risco-manual" onchange="classificarRiscoVD();validarVisitaDomiciliar()"><option value="">Usar risco automático</option><option>Baixo</option><option>Moderado</option><option>Alto</option></select></div><div class="f span2"><label for="vd-risco-justificativa">Justificativa se ajustar o risco</label><textarea id="vd-risco-justificativa"></textarea></div><div class="f"><label for="vd-soap-modelo">Modelo SOAP</label><select id="vd-soap-modelo"><option>SOAP completo</option><option>SOAP resumido PEC/e-SUS</option></select></div>${vdField('conduta','Condutas de enfermagem realizadas / pactuadas','textarea')}${vdField('orientacoes','Orientações realizadas','textarea')}${vdField('retorno','Retorno / próxima visita','text')}${vdField('sinais-alerta-orientados','Sinais de alerta orientados','textarea')}</div><div id="vd-pendencias-painel" style="margin-top:10px"></div><div class="pre-save-review"><input type="checkbox" id="vd-revisao-final"><div><span>Declaro que revisei as informações e validei a conduta registrada.</span><small>Permite salvar com pendências leves; pendências críticas exigem conduta/justificativa registrada.</small></div></div>`)}
-    ${vdStep('Painel de acompanhamento de acamados','resumo local a partir do histórico salvo',`<div class="brow"><button type="button" class="btn btn-s" onclick="atualizarPainelAcamadosVD()">Atualizar painel</button><button type="button" class="btn btn-s" onclick="filtrarPainelVD('alto')">Alto risco</button><button type="button" class="btn btn-s" onclick="filtrarPainelVD('acamado')">Acamados</button><button type="button" class="btn btn-s" onclick="filtrarPainelVD('lpp')">Com LPP</button><button type="button" class="btn btn-s" onclick="filtrarPainelVD('insumo')">Falta de insumos</button></div><div id="vd-painel-acamados" class="vd-panel-table"><table><tbody><tr><td>Nenhum dado carregado ainda.</td></tr></tbody></table></div>`)}
+    ${vdStep('Painel de acompanhamento de acamados','resumo local a partir do histórico salvo',`<div class="brow"><button type="button" class="btn btn-s" onclick="atualizarPainelAcamadosVD()">Atualizar painel</button><button type="button" class="btn btn-s" onclick="filtrarPainelVD('alto')">Alto risco</button><button type="button" class="btn btn-s" onclick="filtrarPainelVD('acamado')">Acamados</button><button type="button" class="btn btn-s" onclick="filtrarPainelVD('lpp')">Com LPP</button><button type="button" class="btn btn-s" onclick="filtrarPainelVD('insumo')">Falta de insumos</button></div><div id="vd-painel-acamados" class="vd-panel-table"><table><tbody><tr><td>Nenhum dado carregado ainda.</td></tr></tbody></table></div>`,'',false)}
   </div>`}
 if(typeof MODULOS_CLINICOS!=='undefined'&&MODULOS_CLINICOS.vd)MODULOS_CLINICOS.vd.extraHtml=visitaDomiciliarExtraHtml;
 function atualizarTipoVisitaVD(){
   const tipo=val('vd-tipo-visita')||'rotina';
+  const geral=tipo==='primeira'||tipo==='rotina';
   document.querySelectorAll('[name="vd-tipo-visita-radio"]').forEach(r=>{r.checked=r.value===tipo});
-  document.querySelectorAll('.vd-conditional[data-vd-show]').forEach(el=>{const lista=String(el.dataset.vdShow||'').split(',');el.hidden=!(lista.includes(tipo)||tipo==='primeira'||tipo==='rotina')});
+  document.querySelectorAll('details.vd-conditional[data-vd-show]').forEach(el=>{
+    el.hidden=!geral&&!el.dataset.vdShow.split(',').includes(tipo);
+    el.open=!geral&&!el.hidden;
+  });
   if(tipo==='acamado'){const a=document.getElementById('vd-acamado');if(a&&!a.value)a.value='Sim'}
-  if(tipo==='ferida'){const f=document.getElementById('vd-ferida-tipo');if(f&&!f.value)f.value='Lesão por pressão'}
-  validarVisitaDomiciliar();classificarRiscoVD();
+  validarVisitaDomiciliar();
 }
 function adicionarMedicamentoVD(dados={}){
   const body=document.getElementById('vd-med-body');if(!body)return;
@@ -11312,6 +11319,13 @@ function atualizarDispositivosVD(){
 function resumoSondaVD(){
   const tipo=val('vd-sonda-tipo');if(!tipo||/não utiliza|nao utiliza/i.test(tipo))return'';
   return[`Alimentação/sonda: ${tipo}`,val('vd-sonda-data')?`instalação/troca ${val('vd-sonda-data')}`:'',val('vd-sonda-formula')?`fórmula ${val('vd-sonda-formula')}`:'',val('vd-sonda-volume')?`volume ${val('vd-sonda-volume')}`:'',val('vd-sonda-horarios')?`horários/frequência ${val('vd-sonda-horarios')}`:'',val('vd-sonda-agua')?`água/lavagem ${val('vd-sonda-agua')}`:'',val('vd-sonda-metodo')?`método ${val('vd-sonda-metodo')}`:'',val('vd-sonda-cabeceira')?`posição ${val('vd-sonda-cabeceira')}`:'',val('vd-sonda-quem')?`administra: ${val('vd-sonda-quem')}`:'',val('vd-sonda-prescricao')?`prescrição nutricional: ${val('vd-sonda-prescricao')}`:'',val('vd-sonda-pele')?`pele/fixação: ${val('vd-sonda-pele')}`:'',val('vd-sonda-dieta')].filter(Boolean).join('; ')+'.';
+}
+function sincronizarCuidadorVD(){
+  const previous=document.getElementById('vd-cuidador-sobrecarga');
+  const current=document.getElementById('vd-cuidador-sobrecarga-sel');
+  if(!previous||!current)return;
+  if(previous.checked&&!current.value)current.value='Sim';
+  previous.checked=false;
 }
 function dimensoesRiscoVD(){
   const esc=calcularEscalasVD(),texto=[val('vd-estado-geral'),val('vd-consciencia'),val('vd-alerts'),val('vd-respiratorio'),val('vd-ferida-odor'),val('vd-ferida-exsudato'),val('vd-feridas'),resumoSondaVD()].join(' '),dim={clinico:[],funcional:[],social:[],ambiental:[]};
@@ -11446,7 +11460,7 @@ function avaliarPrioridadeModulo(p){
   const todosMotivos=[...new Set([...motivos,...respostasAlerta])],motivosVisiveis=todosMotivos.slice(0,4).map(x=>fraseProtocolarCurta(String(x).replace(/^[^:]+:\s*/,'').replace(/^ALERTA:\s*/i,''),100));const painel=document.getElementById(`${p}-prioridade-painel`);if(painel){painel.className='priority-panel '+classe;painel.innerHTML=`<strong>${grau}</strong><small>Motivo: ${motivosVisiveis.join('; ')||'sem fator automático identificado'}\nAção sugerida: ${acao}${protocolo.fonte?`\nFonte: ${protocolo.fonte}`:''}</small>`}
   [['prioridade',grau],['prioridade-motivo',todosMotivos.join('; ')],['prioridade-acao',acao]].forEach(([k,v])=>{const e=document.getElementById(`${p}-${k}`);if(e)e.value=v});return{grau,motivos:todosMotivos,acao}
 }
-function vitaisModulo(p){return`<div class="module-form-grid"><div class="f"><label>Pressão arterial</label><input id="${p}-pa" placeholder="120/80" oninput="avaliarPrioridadeModulo('${p}')"></div><div class="f"><label>Frequência cardíaca</label><input id="${p}-fc" type="number"></div><div class="f"><label>Frequência respiratória</label><input id="${p}-fr" type="number"></div><div class="f"><label>Saturação O₂ (%)</label><input id="${p}-sat" type="number" oninput="avaliarPrioridadeModulo('${p}')"></div><div class="f"><label>Temperatura (°C)</label><input id="${p}-temp" type="number" step=".1" oninput="avaliarPrioridadeModulo('${p}')"></div><div class="f"><label>Dor (0–10)</label><input id="${p}-dor-escala" type="number" min="0" max="10" oninput="avaliarPrioridadeModulo('${p}')"></div></div>`}
+function vitaisModulo(p){return`<div class="module-form-grid">${p==='hip'?'':`<div class="f"><label>Pressão arterial</label><input id="${p}-pa" placeholder="120/80" oninput="avaliarPrioridadeModulo('${p}')"></div>`}<div class="f"><label>Frequência cardíaca</label><input id="${p}-fc" type="number"></div><div class="f"><label>Frequência respiratória</label><input id="${p}-fr" type="number"></div><div class="f"><label>Saturação O₂ (%)</label><input id="${p}-sat" type="number" oninput="avaliarPrioridadeModulo('${p}')"></div><div class="f"><label>Temperatura (°C)</label><input id="${p}-temp" type="number" step=".1" oninput="avaliarPrioridadeModulo('${p}')"></div><div class="f"><label>Dor (0–10)</label><input id="${p}-dor-escala" type="number" min="0" max="10" oninput="avaliarPrioridadeModulo('${p}')"></div></div>`}
 function avisoModuloDesenvolvimento(p){
   const f=FONTES_PROTOCOLARES_MODULOS[p]||FONTES_PROTOCOLARES_MODULOS.ger;
   return`<div class="protocol-guard"><strong>Módulo em desenvolvimento — trava de segurança protocolar ativa</strong>Condutas automáticas de medicação ou encaminhamento somente aparecem quando estiverem explicitamente descritas no protocolo oficial cadastrado. Quando não houver conduta localizada, o sistema apenas registra o alerta para avaliação profissional. Fonte: <a href="${f.url}" target="_blank" rel="noopener">${f.nome}</a>.</div>`;
@@ -11679,8 +11693,8 @@ function iniciarSessaoSegura(){['pointerdown','keydown','touchstart','scroll'].f
 function campoExtra(id,label,t='text',ops=[]){return t==='textarea'?`<div class="f span2"><label>${label}</label><textarea id="${id}"></textarea></div>`:t==='select'?`<div class="f"><label>${label}</label><select id="${id}"><option value="">—</option>${ops.map(x=>`<option>${x}</option>`).join('')}</select></div>`:`<div class="f"><label>${label}</label><input id="${id}" type="${t}"></div>`}
 function adicionarCardClinico(alvo,id,titulo,campos){const area=document.getElementById(alvo);if(!area||document.getElementById(id))return;const c=document.createElement('div');c.className='card';c.id=id;c.innerHTML=`<div class="ct"><span class="dot da"></span>${titulo}</div><div class="module-form-grid">${campos.map(x=>campoExtra(...x)).join('')}</div>`;area.appendChild(c)}
 function completarModulosPrioritarios(){
-  adicionarCardClinico('hip-aval','hip-monitoramento-ampliado','Monitoramento cardiovascular, renal e diabetes',[['hip-risco-cv','Risco cardiovascular','select',['Baixo','Intermediário','Alto','Muito alto']],['hip-relacao-albumina-creatinina','Relação albumina/creatinina','text'],['hip-lipidograma','Lipidograma / data','text'],['hip-fundo-olho','Fundo de olho / última avaliação','text'],['hip-avaliacao-renal','Avaliação renal / creatinina e TFG','textarea'],['hip-meta-pactuada','Metas e plano pactuados','textarea']]);
-  adicionarCardClinico('puerp-aval','puerp-consulta-ampliada','Consulta puerperal ampliada',[['puerp-loquios','Lóquios','select',['Fisiológicos','Aumentados','Odor alterado','Não avaliados']],['puerp-pega','Pega e posicionamento','select',['Adequados','Necessitam apoio','Não avaliados']],['puerp-contracepcao','Contracepção / método desejado','text'],['puerp-revisao-parto','Revisão do parto e intercorrências','textarea']]);
+  adicionarCardClinico('hip-aval','hip-monitoramento-ampliado','Monitoramento cardiovascular, renal e diabetes',[['hip-risco-cv','Risco cardiovascular','select',['Baixo','Intermediário','Alto','Muito alto']],['hip-relacao-albumina-creatinina','Relação albumina/creatinina','text'],['hip-avaliacao-renal','Avaliação renal / creatinina e TFG','textarea'],['hip-meta-pactuada','Metas e plano pactuados','textarea']]);
+  adicionarCardClinico('puerp-aval','puerp-consulta-ampliada','Consulta puerperal ampliada',[['puerp-pega','Pega e posicionamento','select',['Adequados','Necessitam apoio','Não avaliados']],['puerp-contracepcao','Contracepção / método desejado','text'],['puerp-revisao-parto','Revisão do parto e intercorrências','textarea']]);
   adicionarCardClinico('ist-aval','ist-aconselhamento','Aconselhamento e seguimento',[['ist-pre-teste','Aconselhamento pré-teste','textarea'],['ist-pos-teste','Aconselhamento pós-teste','textarea'],['ist-janela','Janela imunológica / exposição recente','textarea'],['ist-complementares','Testes complementares necessários','textarea'],['ist-seguimento','Seguimento pactuado','textarea']]);
   adicionarCardClinico('prev-2','prev-historico-rastreamento','Histórico de rastreamento e antecedentes cervicais',[['prev-ultimo-exame','Data do último preventivo','date'],['prev-resultado-anterior','Resultado anterior','textarea'],['prev-nic-anterior','NIC / lesão cervical anterior','select',['Não','Sim','Não sabe']],['prev-colposcopia','Colposcopia ou tratamento anterior','textarea'],['prev-hpv','Histórico de HPV','select',['Não','Sim','Não sabe']],['prev-histerectomia','Histerectomia','select',['Não','Sim — colo mantido','Sim — colo removido']],['prev-sangramento-pos-coito','Sangramento pós-coito','select',['Não','Sim']],['prev-dor-pelvica','Dor pélvica','select',['Não','Sim']]]);
   adicionarCardClinico('id-4','id-seguranca-ampliada','Segurança, medicamentos e necessidades ampliadas',[['id-interacoes','Possíveis interações / revisão medicamentosa','textarea'],['id-benzodiazepinico','Uso de benzodiazepínico','select',['Não','Sim']],['id-seguranca-domicilio','Segurança no domicílio','textarea'],['id-saude-bucal','Saúde bucal','select',['Sem queixa','Necessita avaliação','Em acompanhamento']],['id-incontinencia','Incontinência urinária','select',['Não','Sim']],['id-sono','Sono','text'],['id-dor-cronica','Dor crônica','textarea']]);
@@ -11696,15 +11710,8 @@ document.addEventListener('DOMContentLoaded',()=>{montarModulosClinicos();montar
 </script>
 <script>
 // Documentos de diabetes gestacional — Protocolo de Pré-Natal de Toledo, páginas 69 a 72.
-async function carregarPdfLibPN(){
-  if(window.PDFLib?.PDFDocument)return;
-  for(const src of ['pdf-lib.min.js','https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js']){
-    try{
-      await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=reject;document.head.appendChild(s)});
-      if(window.PDFLib?.PDFDocument)return;
-    }catch(e){}
-  }
-  throw new Error('O gerador de PDF não foi carregado.');
+function carregarPdfLibPN(){
+  return carregarDependenciaPDF('vendor/pdf-lib.min.js',()=>!!window.PDFLib?.PDFDocument);
 }
 function dadosDocumentoGlicemiaPN(){
   const hoje=new Date().toISOString().slice(0,10),data=document.getElementById('pna-data')?.value||hoje;
@@ -12556,7 +12563,6 @@ async function gerarPacoteDiabetesGestacionalPN(){
       ['hip',['pa-repetida','PA repetida / segunda medida','text']],
       ['hip',['braco-pa','Braço usado na aferição','select',['Direito','Esquerdo','Ambos','Não registrado']]],
       ['hip',['tecnica-pa','Técnica/condição da aferição','textarea']],
-      ['hip',['fc','Frequência cardíaca','number']],
       ['hip',['acesso-medicacao','Acesso aos medicamentos','select',['Regular','Irregular','Sem acesso','Não avaliado']]],
       ['hip',['sint-deficit-neuro','Déficit neurológico agudo','select',['Não','Sim']]],
       ['hip',['sint-confusao','Confusão mental / rebaixamento','select',['Não','Sim']]],
@@ -12588,9 +12594,6 @@ async function gerarPacoteDiabetesGestacionalPN(){
       ['fer',['solucao','Solução utilizada','text']],
       ['fer',['fixacao','Fixação / proteção','text']],
       ['fer',['criterios-urgencia','Critérios de urgência encontrados','textarea']],
-      ['puerp',['fc','Frequência cardíaca','number']],
-      ['puerp',['temp','Temperatura','number']],
-      ['puerp',['pa','Pressão arterial','text']],
       ['puerp',['loquios','Lóquios','textarea']],
       ['puerp',['odor','Odor de lóquios/ferida','select',['Ausente','Presente','Não avaliado']]],
       ['puerp',['utero','Involução uterina','textarea']],

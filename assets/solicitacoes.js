@@ -18,6 +18,7 @@
     }
     if(!pane.classList.contains('on'))page.querySelector('[aria-controls="'+pane.id+'"]')?.click();
     for(const key of Object.keys(areas)){areas[key].hidden=key!==view;buttons[key].setAttribute('aria-pressed',String(key===view));}
+    window.ESFUsability?.updateActions();
   }
   function field(parent,name,type){
     const l=el('label',name),n=el(type==='select'?'select':'input');if(type!=='select')n.type=type;
@@ -78,6 +79,8 @@
         buttons[key]=button(name,()=>show(p,key));buttons[key].setAttribute('aria-controls',areas[key].id);nav.append(buttons[key]);body.append(areas[key]);
       }
       areas.soap.append(...Array.from(pane.childNodes));wrapper.append(nav,body);pane.append(wrapper);
+      const generator=[...areas.soap.querySelectorAll('button[onclick]')].find(botaoGeradorSoapLocal);
+      if(generator)generator.textContent='Gerar ou atualizar SOAP local';
       const drawer=exam.closest('.order-drawer');areas.exam.append(exam);drawer?.remove();
       const input=byId(p+'-prescricoes-registradas');
       if(input){

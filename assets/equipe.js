@@ -194,7 +194,7 @@
           if(row.triagem)card.append(node('p','Triagem · '+new Date(row.triado_em).toLocaleString('pt-BR')+' — '+AgendaClinica.summary(row)));
           if(['Triagem concluída','Em atendimento'].includes(row.estado)){
             const type=field(card,'Tipo de consulta','','',Object.keys(MODULOS_ATENDIMENTO).filter(t=>moduloAtivo(MODULOS_ATENDIMENTO[t].page)));
-            type.value='Consulta Geral';
+            type.value=window.ESFUsability?.appointmentModule(row)||'Consulta Geral';
             const open=btn(row.estado==='Em atendimento'?'Abrir atendimento':'Iniciar atendimento',()=>{
               if(!type.value)return;
               if(row.estado==='Em atendimento')AgendaClinica.encounter(row,type.value);
