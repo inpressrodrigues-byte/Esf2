@@ -86,31 +86,45 @@
     'Sofrimento mental':['Acolher em ambiente seguro, estratificar risco e mobilizar rede de apoio. Ideação suicida com risco imediato, autoagressão ou desorganização grave exigem avaliação imediata da equipe.','Avaliar estado mental, risco atual, plano e suporte disponível.']
   };
   const rules=entries.map(([title,page,carePage,terms,care,kit])=>({title,page,carePage,rx:new RegExp('\\b(?:'+terms+')\\b'),care,kit,treatment:management[title]?.[0],assessment:management[title]?.[1]}));
+  const eventoAgudo=/\b(?:sangramento(?: vaginal| gestacional)?|perda de liquido|dor toracica|dor no peito|crise convulsiva|convuls(?:ao|oes))\b/;
+  const tempoRecente=/\b(?:hoje|agora|ha pouco|ha (?:\d+|um|uma|dois|duas|meia) (?:minutos?|horas?)|(?:durante|no) (?:o )?trajeto|(?:durante a|na|esta) madrugada)\b/;
+  const tempoRemoto=/\b(?:semana passada|mes passado|ano passado|ha (?:\d+|uma?|dois|duas) (?:dias?|semanas?|mes(?:es)?|anos?))\b/;
   function clinicalClauses(text){
     const parts=norm(text).replace(/\b(?:nao (?:gestante|gravida)|sem gestacao)\b/g,'perfil obstetrico negativo')
-      .split(/[.;!?\n|]+|\s+(?:mas|porem)\s+|(?:,\s*|\s+e\s+)(?=(?:refere|apresenta|com|hoje|agora|atualmente|nesta consulta)\b)/);
+      .split(/[.;!?\n|]+|\s+(?:mas|porem)\s+|(?:,\s*|\s+e\s+)(?=(?:refere|apresenta|apresentou|teve|com|hoje|agora|atualmente|nesta consulta)\b)/);
     return parts.map(part=>{
       const clause=part.trim();
       if(/\b(?:parceir[oa]|companheir[oa]|familiar|mae|pai|irma[oa]|filh[oa])\s+(?:com|teve|tem|refere|relata|apresenta|apresentou|diagnosticad[oa])\b/.test(clause))
         return {status:'terceiro',text:clause};
-      if(/\b(?:historico\s+d[ea]|antecedent(?:e|es)\s+d[ea]|previamente|episodio (?:anterior|previo)|ja (?:teve|apresentou|tratou)|resolvid[ao]s?|apresentou|ocorreu)\b/.test(clause)
-        && !/\b(?:hoje|agora|ainda|persiste|esta com|atualmente|nesta consulta|neste momento|em curso)\b/.test(clause))
-        return {status:'historico',text:clause};
+      const antecedente=/\b(?:historico\s+d[ea]|antecedent(?:e|es)\s+d[ea]|previamente|episodio (?:anterior|previo)|ja (?:teve|apresentou|tratou))\b/.test(clause);
       if(/\b(?:descartad[ao]s?|negad[ao]s?|ausentes?)\b/.test(clause))return {status:'negado',text:clause};
       if(/\b(?:nao investigad[ao]|nao avaliad[ao]|nao sabe|sem informacao)\b/.test(clause))return {status:'nao-avaliado',text:clause};
-      const positivePart=clause.split(/\b(?:nega|negou|sem|nao|ausencia de|historico de|antecedente de)\b/)[0].trim();
+      if(antecedente&&/^\s*(?:[a-z0-9-]+:\s*)?(?:historico|antecedentes?|episodio|previamente|ja)\b/.test(clause))return {status:'historico',text:clause};
+      const positivePart=clause.split(/\b(?:nega|negou|sem|nao|ausencia de|historico de|antecedente de)\b/)[0].trim().replace(/\s+(?:e|ou)$/,'');
       if(positivePart!==clause&&!/\b(?:disuria|corrimento|sangramento|dor|febre|nausea|vomito|dispneia|cefaleia|itu|ferida|sintomas?)\b/.test(positivePart))
         return {status:'negado',text:clause};
       if(/\b(?:suspeita|hipotese|possivel|provavel|duvida|a esclarecer|a confirmar)\b/.test(positivePart))
         return {status:'hipotese',text:positivePart};
+      const passado=/\b(?:teve|apresentou|ocorreu|resolvid[ao]s?)\b/.test(positivePart);
+      const atual=/\b(?:ainda|persiste|esta com|atualmente|nesta consulta|neste momento|em curso)\b/.test(positivePart);
+      if(antecedente||tempoRemoto.test(positivePart)&&!atual&&passado)return {status:'historico',text:clause};
+      if(passado&&tempoRecente.test(positivePart)&&eventoAgudo.test(positivePart))return {status:'recente',text:positivePart};
+      if(passado&&!atual)return {status:'historico',text:clause};
       if(/\b(?:confirmad[ao]|diagnosticad[ao])\b/.test(positivePart))return {status:'confirmado',text:positivePart};
       return {status:'atual',text:positivePart};
     }).filter(part=>part.text);
   }
   function positive(text){
-    return clinicalClauses(text).filter(part=>['atual','confirmado','hipotese'].includes(part.status)).map(part=>part.text);
+    return clinicalClauses(text).filter(part=>['atual','recente','confirmado','hipotese'].includes(part.status)).map(part=>part.text);
   }
   function match(text){const parts=positive(text);return rules.filter(rule=>parts.some(part=>rule.rx.test(part)));}
+  function sangramentoRelatado(text){
+    return clinicalClauses(text).some(part=>['atual','recente','confirmado'].includes(part.status)&&/\bsangramento\b/.test(part.text)
+      &&!/sangramento (?:nasal|retal|gengival|no nariz|na pele)/.test(part.text));
+  }
+  function convulsaoRecente(text){
+    return clinicalClauses(text).some(part=>part.status==='recente'&&/\b(?:crise convulsiva|convuls(?:ao|oes))\b/.test(part.text));
+  }
   const testMarkers=Object.entries({
     hiv2:'(?:duo-)?hiv(?:\\s*(?:tr)?\\s*2)|tr[- ]?2',
     hiv1:'(?:duo-)?hiv(?:\\s*(?:tr)?\\s*1)?|tr[- ]?1',
@@ -191,5 +205,10 @@
     return {...base,treatment:c.scope==='mulher'&&c.adult&&!c.male&&c.gestante==='Não'&&c.lactante!=='Sim'&&c.ituSimples==='Sim'&&c.ituCultura==='Não'&&c.alerta==='Não'?'Na cistite simples confirmada, o quadro de disúria lista nitrofurantoína 100 mg VO a cada 6 horas por 7 dias. Verificar alergia, função renal e lactação antes de prescrever.':'',exams:'Avaliar EAS. A exceção é a mulher jovem não grávida com cistite típica e sem risco de resistência. Cultura em homens, recorrência, complicação ou risco de resistência. Em falha ou retorno rápido, cultura com antibiograma.',
       care:c.male?'Avaliar infecção complicada e encaminhar para definição terapêutica.':c.scope==='mulher'&&c.adult?'Na cistite simples de mulher adulta não gestante, confirmar critérios, alergias, lactação e contraindicações. O fluxo descreve nitrofurantoína ou sulfametoxazol + trimetoprima conforme avaliação e protocolo institucional. Encaminhar se houver piora ou persistência.':'Confirmar faixa etária, perfil e ausência de complicação. O esquema de cistite simples depende dessa avaliação.',refs:[...base.refs,source]};
   }
-  return {rules,match,positive,clinicalClauses,norm,testResults,specificCare,medicacaoDemanda,paginaMedicacao,urinary,demanda,mulher};
+  const documentos=Object.freeze([
+    {id:'toledo-demanda-2026',titulo:'Avaliação e manejo da demanda espontânea',area:'Demanda espontânea',orgao:'Secretaria Municipal da Saúde de Toledo',versao:'2026',url:demanda,status:'revisao'},
+    {id:'toledo-mulher-2026',titulo:'Cuidado em saúde da mulher',area:'Saúde da Mulher',orgao:'Secretaria Municipal da Saúde de Toledo',versao:'2026',url:mulher,status:'revisao'},
+    {id:'toledo-prenatal-5',titulo:'Assistência ao pré-natal na APS',area:'Pré-natal',orgao:'Secretaria Municipal da Saúde de Toledo',versao:'5ª edição (2026)',url:'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2026-11/protocolo_pre_natal_final_assinado.pdf',status:'revisao'}
+  ]);
+  return {rules,documentos,match,positive,clinicalClauses,convulsaoRecente,sangramentoRelatado,norm,testResults,specificCare,medicacaoDemanda,paginaMedicacao,urinary,demanda,mulher};
 });

@@ -46,6 +46,7 @@
     c.febre=temp>=38||selected.concat(current).some(text=>/\b(?:febre|febril)\b/.test(text));
     c.alarmeSistemico=selected.concat(current).some(text=>/\b(?:delirium|instabilidade|giordano positivo|convulsao|choque|rigidez de nuca|deficit neurologico|sangramento intenso)\b/.test(text))||
       ['dor','perdaliquido','sangra','mobilizacao'].some(k=>native(p,'corr-'+k)==='Sim')||c.alerta==='Sim';
+    if(c.gestante==='Sim'&&current.some(s=>window.ProtocoloConsulta?.sangramentoRelatado(s)||/perda de liquido/.test(s)))c.alarmeSistemico=true;
     c.alarmeGeral=c.febre||c.alarmeSistemico;
     c.urgent=c.alarmeGeral||markedDanger;
     if(c.urgent)c.alerta='Sim';

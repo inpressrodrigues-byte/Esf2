@@ -49,6 +49,15 @@
     dates.append(btn('Dia anterior',()=>shift(-1)),btn('Hoje',()=>shift(0)),btn('Próximo dia',()=>shift(1)));day.parentElement.after(dates);
     const professional=field(toolbar,'Profissional da agenda','','profissional',['Todos os profissionais']);
     const search=field(toolbar,'Buscar por nome, CPF, responsável ou descrição','search','busca');
+    const actions=node('div');actions.className='agenda-datas';
+    function abrirEntrada(estado){
+      entry.open=true;
+      const controle=entry.querySelector('#eq-entrada-agenda');
+      if(controle){controle.value=estado;controle.dispatchEvent(new Event('change'));}
+      entry.querySelector('input:not([hidden]):not([type=checkbox])')?.focus();
+    }
+    actions.append(btn('Novo agendamento',()=>abrirEntrada('Agendado')),btn('Encaixe',()=>abrirEntrada('Aguardando atendimento')));
+    toolbar.append(actions);
     const state=node('p');state.setAttribute('role','status');
     const entry=node('details'),list=node('div');entry.className='card';list.className='card';root.append(toolbar,entry,state,list);
     let rows=[],vagasDia=[],patients={},viewKey='',writeLock=false,segment='Em aberto',preencherPaciente;
@@ -106,8 +115,10 @@
           entry.open=true;
         };
       }
+      let tipoConsulta;
       if(operational){
-        estado=field(grid,'Entrada','','',modeName==='Cuidado compartilhado'?['Compartilhado']:modeName==='Aguardando vaga'?['Aguardando vaga']:['Aguardando atendimento','Agendado','Aguardando vaga','Compartilhado']);
+        if(modeName==='Agenda e fila')tipoConsulta=field(grid,'Tipo de atendimento agendado','','', ['A definir',...Object.keys(MODULOS_ATENDIMENTO).filter(t=>moduloAtivo(MODULOS_ATENDIMENTO[t].page))]);
+        estado=field(grid,'Entrada','','entrada-agenda',modeName==='Cuidado compartilhado'?['Compartilhado']:modeName==='Aguardando vaga'?['Aguardando vaga']:['Aguardando atendimento','Agendado','Aguardando vaga','Compartilhado']);
         prof=field(grid,'Profissional responsável','text');prof.required=true;prof.maxLength=160;prof.value=CURRENT_USER_PROFILE?.nome||'';
         vagas=AgendaClinica.picker(grid,unit,day);
         const sync=()=>{const agendar=estado.value==='Agendado';vagas.toggle(agendar);prof.required=!agendar;prof.parentElement.hidden=agendar;};
@@ -132,7 +143,7 @@
         if(isDose&&proxima.value&&proxima.value<=dia.value){state.textContent='A próxima dose precisa ter uma data posterior à realização.';return;}
         const vaga=estado?.value==='Agendado'?vagas?.value():null;
         if(estado?.value==='Agendado'&&!vaga){state.textContent='Selecione uma vaga disponível.';return;}
-        const payload=operational?{id:key,cpf:patient||null,unidade:u,estado:estado.value,profissional:vaga?.profissional||prof.value.trim(),motivo:motivo.value.trim(),horario:vaga?.inicio||null,horario_id:vaga?.id||null}
+        const payload=operational?{id:key,cpf:patient||null,unidade:u,estado:estado.value,profissional:vaga?.profissional||prof.value.trim(),motivo:tipoConsulta&&tipoConsulta.value!=='A definir'?'Consulta · '+tipoConsulta.value+' · '+motivo.value.trim():motivo.value.trim(),horario:vaga?.inicio||null,horario_id:vaga?.id||null}
           :{id:key,unidade:u,tipo:isDose?estado.value:'Atividade coletiva',dia:dia.value,descricao:motivo.value.trim(),cpf:patient||null,
             participantes:group?Number(count.value):null,participantes_cpf:group?members.value.split(/\n/).filter(v=>v.trim()).map(v=>normalizarCPF(v)):[],
             dose:dose?.value.trim()||null,lote:lote?.value.trim()||null,fabricante:fabricante?.value.trim()||null,proxima:proxima?.value||null};
@@ -162,8 +173,8 @@
       let filtered=rows.filter(r=>professional.hidden||!professional.value||r.profissional===professional.value).filter(r=>[r.cpf,r.paciente_id,patientName(r.cpf,r),r.descricao,r.profissional,r.motivo,r.estado,r.microarea,r.endereco,r.complemento].join(' ').toLocaleLowerCase('pt-BR').includes(q));
       if(mode.value==='Agenda e fila'){
         const strip=node('nav');strip.className='agenda-segmentos';strip.setAttribute('aria-label','Etapas da agenda');
-        const matches=(r,label)=>label==='Em aberto'?fase(r.estado)!=='Encerrados':fase(r.estado)===label;
-        for(const label of ['Em aberto','Agendados','Triagem','Atendimento','Encerrados']){
+        const matches=(r,label)=>label==='Em aberto'?fase(r.estado)!=='Encerrados':label==='Fila'?['Aguardando atendimento','Em escuta','Triagem concluída','Em atendimento','Em observação'].includes(r.estado):fase(r.estado)===label;
+        for(const label of ['Em aberto','Fila','Agendados','Triagem','Atendimento','Encerrados']){
           const total=filtered.filter(r=>matches(r,label)).length;
           const tab=btn(label+' ('+total+')',()=>{segment=label;draw();list.querySelector('[aria-pressed="true"]')?.focus();});
           tab.setAttribute('aria-pressed',String(segment===label));strip.append(tab);
@@ -217,7 +228,7 @@
           if(row.triagem)card.append(node('p','Triagem · '+new Date(row.triado_em).toLocaleString('pt-BR')+' — '+AgendaClinica.summary(row)));
           if(['Triagem concluída','Em atendimento'].includes(row.estado)){
             const type=field(card,'Tipo de consulta','','',Object.keys(MODULOS_ATENDIMENTO).filter(t=>moduloAtivo(MODULOS_ATENDIMENTO[t].page)));
-            type.value=window.ESFUsability?.appointmentModule(row)||'Consulta Geral';
+            type.value=window.ESFUsability?.appointmentModule(row)||AgendaClinica.tipoRetorno(row)||'Consulta Geral';
             const open=btn(row.estado==='Em atendimento'?'Abrir atendimento':'Iniciar atendimento',()=>{
               if(!type.value)return;
               if(row.estado==='Em atendimento')AgendaClinica.encounter(row,type.value);
@@ -282,7 +293,7 @@
         draw();state.textContent='Atualizado às '+new Date().toLocaleTimeString('pt-BR')+'.';
       }catch{if(current()&&ticket===sequence){if(viewKey!==key)list.replaceChildren();state.textContent='Não foi possível atualizar. Confira a conexão e tente novamente.';}}
     }
-    function switchView(){professional.hidden=professional.parentElement.hidden=mode.value!=='Agenda e fila';fillForm();day.parentElement.hidden=['Aguardando vaga','Cuidado compartilhado','Imóveis'].includes(mode.value);dates.hidden=day.parentElement.hidden;refresh();}
+    function switchView(){actions.hidden=mode.value!=='Agenda e fila';professional.hidden=professional.parentElement.hidden=mode.value!=='Agenda e fila';fillForm();day.parentElement.hidden=['Aguardando vaga','Cuidado compartilhado','Imóveis'].includes(mode.value);dates.hidden=day.parentElement.hidden;refresh();}
     unit.onchange=()=>{professional.value='';segment='Em aberto';switchView();};mode.onchange=switchView;professional.onchange=draw;day.onchange=()=>refresh();search.oninput=draw;
     ChamadorAPS.panel(toolbar,unit,current);
     AgendaClinica.availability(toolbar,unit,day,current,()=>{refresh();fillForm();});

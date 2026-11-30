@@ -18,7 +18,7 @@
   const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   function suggests(text,ctx={}){
     const clauses=norm(text).split(/[.;!?\n]+/).map(s=>s.split(/\b(?:nega|sem|nao|historico|antecedente|orientad\w*)\b/)[0]);
-    const found=[];if(ctx.gestante==='Sim'&&Number.isFinite(ctx.ig))found.push(ctx.ig<14?'pn1':ctx.ig<28?'pn2':'pn3');
+    const found=[];if(ctx.gestante==='Sim'&&Number.isFinite(ctx.ig))found.push(ctx.ig<14?'pn1-2026':ctx.ig<28?'pn2-2026':'pn3-2026');
     if(clauses.some(s=>/\b(itu|disuria|polaciuria|urgencia urinaria)\b|ardor ao urinar|infeccao urinaria|queixa urinaria/.test(s)))found.push('itu');
     if(clauses.some(s=>/corrimento|leucorreia/.test(s)))found.push('corrimento');
     if(clauses.some(s=>/atraso menstrual|suspeita de (gravidez|gestacao)/.test(s)))found.push('gestacao');

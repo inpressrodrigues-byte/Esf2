@@ -87,6 +87,7 @@ module.exports=async page=>{
   });
   await monitor.route('**/*',async route=>{
     const req=route.request();
+    if(req.url()===base+'/api/prumo-ambiente')return route.fulfill({json:{url:'https://dddddddddddddddddddd.supabase.co',key:'sb_publishable_chave_sintetica_agenda'}});
     if(req.url().endsWith('/rpc/agenda_painel_ler')&&req.method()==='POST'){
       const valid=await page.evaluate(k=>k===window.panelFixtureKey,req.postDataJSON().chave);
       const calls=await page.evaluate(()=>window.callsFixture);

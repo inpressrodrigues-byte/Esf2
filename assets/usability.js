@@ -186,6 +186,10 @@
     refreshChips(page);updateSaveState();
     if(!target||[p+'-nome',p+'-nome-social',p+'-cpf'].includes(target.id))updatePatient(page);
   }
+  function registroSalvo(){
+    const page=pageNow(),key=stateKey(page);
+    return prefix(page)&&!dirty.has(key)?saved.get(key)||'':'';
+  }
   function updateSaveState() {
     const page = pageNow(), output = byId('ux-save-state'); if (!output || !prefix(page)) return;
     let text = 'Rascunho · ainda não salvo no histórico';
@@ -197,6 +201,8 @@
     else if (page.dataset.uxDraftSaved === '1') text = 'Rascunho no dispositivo · não finalizado';
     else if (dirty.has(stateKey(page))) text = 'Alterações ainda não finalizadas';
     if (output.textContent !== text) output.textContent = text;
+    const finalizar=byId('ux-finalizar-agenda');
+    if(finalizar)finalizar.hidden=!(registroSalvo()&&currentAppointment(page)&&_sb&&!window.MODO_OFFLINE);
   }
   function onSaved(p, id) {
     const page = byId('pg-' + moduloPorPrefixo(p)?.page); if (!page) return;
@@ -378,7 +384,11 @@
     const strip = make('div','ux-patient-strip'), name = make('span','ux-patient-name'), action = make('button','ux-link','Identificar paciente');
     const icon=make('span','ux-patient-icon');icon.setAttribute('aria-hidden','true');icon.innerHTML=ic('user');
     name.setAttribute('aria-live','polite'); action.type='button'; action.onclick=()=>reveal(`${prefix(page)}-nome`);
-    strip.append(icon,name,action); page.querySelector('.sh')?.after(strip);
+    const resumo=make('details','ux-patient-context'),summary=make('summary','','Resumo clínico'),content=make('div','ux-patient-context-data');
+    resumo.append(summary,content);
+    const alertas=make('p','ux-patient-alert');alertas.setAttribute('role','status');alertas.hidden=true;
+    strip.append(icon,name,resumo,action,alertas);page.querySelector('.sh')?.after(strip);
+    resumo.addEventListener('toggle',()=>{if(resumo.open)updatePatient(page);});
     const tabs = page.querySelector('.tabs');
     if (tabs) {
       const label = make('label','ux-stage-label','Etapa do atendimento'); const select = make('select','ux-stage-select');
@@ -394,9 +404,38 @@
     const cpf=byId(p+'-cpf');
     const unidade=nome&&cpf&&normalizarCPF(cpf.value)===cpf.dataset.cpfCarregado
       ?carregarPacientes()[cpf.dataset.cpfCarregado]?.unidade:'';
-    const display=[social||nome,unidade].filter(Boolean).join(' · ');
+    const nasc=byId(p+'-nasc')?.value||'';
+    const idade=nasc?idadePorNascimento(nasc):'';
+    const display=[social||nome,nome&&idade!==''&&idade>=0?idade+' anos':'',nome&&(unidade||escopoDadosClinicos().unidade)].filter(Boolean).join(' · ');
     out.textContent=display||'Paciente ainda não identificado';
+    atualizarContextoClinico(page,p,Boolean(nome||social));
     const action=page.querySelector('.ux-patient-strip button');if(action)action.textContent=nome||social?'Ver identificação':'Identificar paciente';
+  }
+  function atualizarContextoClinico(page,p,identificado){
+    const strip=page.querySelector('.ux-patient-strip'),resumo=strip?.querySelector('.ux-patient-context');
+    if(!resumo)return;
+    const allowed=Boolean(CURRENT_AUTH_USER_ID)&&escopoDadosClinicos().permitido;
+    resumo.hidden=!allowed;
+    if(!allowed)resumo.open=false;
+    const get=key=>byId(p+'-'+key)?.value?.trim()||'';
+    const info=resumo.querySelector('.ux-patient-context-data');
+    if(resumo.open){
+      const doc=get('cpf').replace(/\D/g,'')||get('cns').replace(/\D/g,'');
+      const alergias=get('alergias')||get('alergia');
+      info.replaceChildren(...[
+        ['Atendimento',page.querySelector('.sh-t')?.textContent.trim()],
+        ['Identificação',doc?'Final '+doc.slice(-4):window.IdentidadePaciente?.contexto(p,true)?.id?'Cadastro interno':''],
+        ['Alergias registradas',alergias],
+        ['Condições registradas',get('comorbidades')||get('diagnostico')],
+        ['Idade gestacional',get('ig')],
+        ['Registro',byId('ux-save-state')?.textContent]
+      ].filter(([_,v])=>v).map(([key,v])=>make('p','',key+' · '+v)));
+    }else if(!identificado)info.replaceChildren();
+    const alert=strip.querySelector('.ux-patient-alert');
+    const avisos=allowed&&page.classList.contains('on')?alertasVermelhosSoap(p).filter(msg=>!/Teste (?:rápido inválido|reagente)/.test(msg)):[];
+    const mensagem=[...new Set(avisos)].join(' ');
+    if(alert.textContent!==mensagem)alert.textContent=mensagem;
+    alert.hidden=!mensagem;
   }
   function reveal(id) {
     const e=byId(id);if(!e)return;const page=e.closest('.pg');if(!page)return;
@@ -560,8 +599,31 @@
       shortcut.onclick=()=>{closeMenus();window.SolicitacoesAPS?.show(prefix(pageNow()),key);};
       moreBody.append(shortcut);
     }
-    ai.textContent='Gerar SOAP com IA';moreBody.append(modeLabel,mode,completion,clear);
-    bar.replaceChildren(status,more,ai,copy,primary);
+    const retorno=make('button','quick-action-btn','Agendar retorno');retorno.type='button';
+    retorno.onclick=()=>{
+      closeMenus();
+      const page=pageNow(),painel=page?.querySelector('.retorno-agenda');
+      if(!painel)return;
+      byId(prefix(page)+'-stage-p-tab')?.click();
+      painel.open=true;painel.scrollIntoView({block:'center'});
+    };
+    moreBody.append(retorno);
+    const procedures=make('div','ux-procedure-actions');procedures.id='ux-procedure-actions';moreBody.append(procedures);
+    const draft=make('button','quick-action-btn','Salvar rascunho');draft.type='button';
+    draft.onclick=()=>{saveDraft();closeMenus();};
+    ai.textContent='Gerar SOAP com IA';moreBody.append(draft,modeLabel,mode,completion,clear);
+    const finalizar=make('button','quick-action-btn','Finalizar na agenda');finalizar.id='ux-finalizar-agenda';
+    finalizar.type='button';finalizar.hidden=true;
+    finalizar.onclick=async()=>{
+      if(finalizar.disabled)return;
+      const p=prefix(pageNow()),registro=registroSalvo();
+      finalizar.disabled=true;
+      const ok=await window.AgendaClinica?.finalizarNaAgenda(p,registro);
+      finalizar.disabled=false;
+      if(ok){showToast('Atendimento finalizado na agenda.');go('equipe');}
+      else showToast('Agenda ainda em aberto. Confira o salvamento, a conexão e a etapa atual.');
+    };
+    bar.replaceChildren(status,more,ai,copy,finalizar,primary);
     bar.querySelectorAll('details').forEach(d=>d.addEventListener('toggle',()=>{if(d.open)bar.querySelectorAll('details').forEach(other=>{if(other!==d)other.open=false;});}));
     document.addEventListener('click',e=>{if(!e.target.closest('#quick-actions'))closeMenus();});
     document.querySelectorAll('.pg .save-atend-btn').forEach(b=>b.classList.add('ux-duplicate-action'));
@@ -596,6 +658,18 @@
   function updateActions() {
     if(!ready)return;const page=pageNow(),review=reviewing(page),primary=byId('ux-primary');
     if(primary)primary.textContent=review?'Salvar atendimento':'Revisar registro';
+    const p=prefix(page),procedures=byId('ux-procedure-actions');
+    if(procedures&&procedures.dataset.prefix!==p){
+      procedures.dataset.prefix=p;procedures.replaceChildren();
+      const targets={pna:[['Testes rápidos','tr-principal-condicao'],['Avaliação vacinal','vac-dt-hist']],
+        ist:[['Testes rápidos','ist-tr-condicao']],id:[['IVCF-20','id-ivcf']],sm:[['Estratificação de saúde mental','sm-ersm-revisado']]};
+      const items=(targets[p]||[]).filter(([,id])=>byId(id));
+      if(items.length)procedures.append(make('strong','','Adicionar procedimento'));
+      for(const [label,id] of items){
+        const shortcut=make('button','quick-action-btn',label);shortcut.type='button';
+        shortcut.onclick=()=>{closeMenus();reveal(id);};procedures.append(shortcut);
+      }
+    }
     const copy=document.querySelector('.ux-copy-menu');if(copy)copy.hidden=!review;
     const ai=document.querySelector('#quick-actions .ai');if(ai){ai.hidden=!review||!temPermissao('usar_ia_soap');if(!ai.disabled)ai.textContent='Gerar SOAP com IA';}
     document.body.classList.toggle('ux-reviewing',review);updateSaveState();
@@ -627,6 +701,7 @@
     window.addEventListener('pagehide',()=>saveDraft());
     ready=true;onNavigate(pageNow());avaliarProtocolosPna();byId('autosave-indicator')?.setAttribute('hidden','');
   }
+  let contextoTimer;
   function onFieldEvent(event) {
     const e=event.target,page=e.closest?.('.pg');if(!prefix(page)||e.closest('.ux-draft-prompt')||e.classList.contains('ux-stage-select'))return;
     if(e.closest('#pna-comorbidades-list'))syncRiskDuplicates();
@@ -634,8 +709,9 @@
     if(e.id==='ux-risk-reviewed'&&lastRisk)renderRisk(lastRisk);
     if(e.id===`${prefix(page)}-edema`||['pna-eg','pna-muc'].includes(e.id))atualizarAlertaClinico(prefix(page));
     clearTimeout(autoDraftTimer);autoDraftTimer=setTimeout(()=>saveDraft(page),1200);
+    clearTimeout(contextoTimer);contextoTimer=setTimeout(()=>{if(page===pageNow())updatePatient(page);},100);
   }
-  window.ESFUsability={capture,restore,beforeRestore,clearGuide,saveDraft,offerDraft,preparePatientStart,readAppointmentDraft,appointmentModule,markAppointmentResumed,beforeNavigate,onNavigate,onSaved,updateSaveState,updateNavigation,updateTabs,updateActions,updatePatient,renderRisk,clearConsultation,
+  window.ESFUsability={capture,restore,beforeRestore,clearGuide,saveDraft,offerDraft,preparePatientStart,readAppointmentDraft,appointmentModule,registroSalvo,markAppointmentResumed,beforeNavigate,onNavigate,onSaved,updateSaveState,updateNavigation,updateTabs,updateActions,updatePatient,renderRisk,clearConsultation,
     legacyControls:p=>legacy.get('pg-'+moduloPorPrefixo(p)?.page),reveal,refresh:()=>{if(!ready)return;document.querySelectorAll('.pg').forEach(refreshChips);labelFields();onNavigate(pageNow());},refreshNavigation:()=>{if(!ready)return;renderFavorites();refreshAdminTests();}};
   document.addEventListener('DOMContentLoaded',setup);
 })();

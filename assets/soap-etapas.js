@@ -190,7 +190,8 @@
     'Problemas avaliados (CIAP-2)':'Problemas avaliados (CIAP-2)',
     'Orientações registradas no Planejamento':'Orientações realizadas',
     'Resultados de exames vinculados':'Resultados de exames',
-    'Acolhimento da UBS':'Medidas do acolhimento da UBS'
+    'Acolhimento da UBS':'Medidas do acolhimento da UBS',
+    'Retorno na agenda':'Retorno'
   };
   function textoFinal(raw){
     let previousBlank=false;
@@ -222,7 +223,8 @@
       ['p','Plano em texto livre',manual('conduta')],
       ['a','Problemas avaliados (CIAP-2)',(window.ESFCiap?.capture(p)||[])
       .map(item=>item.code+' — '+(window.ESFCiap.description(item.code)||'')).filter(line=>!line.endsWith(' — '))],
-      ['p','Orientações registradas no Planejamento',selected(p)]];
+      ['p','Orientações registradas no Planejamento',selected(p)],
+      ['p','Retorno na agenda',window.AgendaClinica?.retornoSoap(p)||[]]];
     for(const [key,title,lines] of keys){
       const field=byId(ids[key]);
       if(!field)continue;
@@ -362,6 +364,7 @@
       });
       model.list=list;model.store=store;model.protocol=node('div','soap-plan-protocol');
       slots.p.prepend(model.protocol,plan);
+      window.AgendaClinica?.mountRetorno(p,slots.p);
       store.addEventListener('input',()=>renderOrientations(p));
       for(const key of ['avaliacao','conduta'])byId(p+'-manual-'+key)?.addEventListener('input',()=>syncRecord(p));
       const cpf=byId(p+'-cpf');

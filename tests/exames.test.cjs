@@ -55,7 +55,7 @@ test('Sugestões por queixa respeitam negação e não confirmam diagnóstico',(
  assert.deepEqual(R.suggests('Disúria sem febre'),['itu']);
  assert.deepEqual(R.suggests('Disúria há dois dias. Corrimento com odor.'),['itu','corrimento']);
  assert.deepEqual(R.suggests('Histórico de ITU. Hoje sem sintomas.'),[]);
- assert.deepEqual(R.suggests('',{gestante:'Sim',ig:32}),['pn3']);
+ assert.deepEqual(R.suggests('',{gestante:'Sim',ig:32}),['pn3-2026']);
 });
 
 test('Cada queixa municipal abre a orientação; negação e gestação conflitante não indicam tratamento',()=>{

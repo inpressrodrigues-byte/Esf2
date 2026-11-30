@@ -12,6 +12,7 @@ async function main(){try{
  const context=await browser.newContext();await context.route('**/*',r=>r.request().url().startsWith(base+'/')?r.continue():r.abort());
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.dismiss());await page.goto(base);await page.waitForTimeout(1300);
  await page.evaluate(()=>{
+  _SB_URL='https://dddddddddddddddddddd.supabase.co';_SB_KEY='sb_publishable_chave_sintetica_ia';
   CURRENT_AUTH_USER_ID='synthetic-user';CURRENT_USER_PROFILE={nome:'Profissional Fictício',cargo:'Enfermeiro'};PERMISSOES_ATUAIS={...PERMISSOES_PADRAO,ver_admin:true,usar_ia_soap:true};window.MODO_OFFLINE=false;
   window.makeSession=()=>({data:{session:{user:{id:CURRENT_AUTH_USER_ID},access_token:'synthetic-token'}}});_sb={auth:{getSession:async()=>makeSession()}};
   document.getElementById('auth-screen').classList.remove('visible');document.querySelectorAll('.edit-modal.open').forEach(e=>e.remove());
@@ -62,11 +63,11 @@ async function main(){try{
   });assert.equal(r,false);
  });
  await check('Sessão ausente, offline ou de outro usuário não envia requisição',async()=>{
-  await mock(success);const errors=await page.evaluate(async()=>{const cfg={endpoint:AI_SOAP_ENDPOINT_PADRAO},out=[];for(const setup of [()=>{window.MODO_OFFLINE=true;},()=>{window.MODO_OFFLINE=false;_sb.auth.getSession=async()=>({data:{session:null}});},()=>{_sb.auth.getSession=async()=>({data:{session:{access_token:'synthetic',user:{id:'other'}}}});}]){setup();try{await chamarIASoap(cfg,{tipoAcao:'testar_conexao'});}catch(e){out.push(e.message);}}_sb.auth.getSession=async()=>makeSession();return{errors:out,calls:sent.length};});assert.equal(errors.errors.length,3);assert.equal(errors.calls,0);
+  await mock(success);const errors=await page.evaluate(async()=>{const cfg={endpoint:endpointAISoapPadrao()},out=[];for(const setup of [()=>{window.MODO_OFFLINE=true;},()=>{window.MODO_OFFLINE=false;_sb.auth.getSession=async()=>({data:{session:null}});},()=>{_sb.auth.getSession=async()=>({data:{session:{access_token:'synthetic',user:{id:'other'}}}});}]){setup();try{await chamarIASoap(cfg,{tipoAcao:'testar_conexao'});}catch(e){out.push(e.message);}}_sb.auth.getSession=async()=>makeSession();return{errors:out,calls:sent.length};});assert.equal(errors.errors.length,3);assert.equal(errors.calls,0);
  });
  await check('Endpoint de outro projeto não recebe sessão',async()=>{await mock(success);const r=await page.evaluate(async()=>{try{await chamarIASoap({endpoint:'https://other.supabase.co/functions/v1/test'},{tipoAcao:'testar_conexao'});}catch(e){return{error:e.message,calls:sent.length};}});assert.match(r.error,/função oficial/);assert.equal(r.calls,0);});
  await check('Prazo também cobre corpo da resposta que nunca termina',async()=>{
-  const r=await page.evaluate(async()=>{const timer=window.setTimeout;window.setTimeout=(fn,ms,...args)=>timer(fn,ms===45000?25:ms,...args);let aborted=false;window.fetch=async(url,options)=>{options.signal.addEventListener('abort',()=>aborted=true);return{ok:true,status:200,json:()=>new Promise(()=>{})};};try{await chamarIASoap({endpoint:AI_SOAP_ENDPOINT_PADRAO},{tipoAcao:'testar_conexao'});}catch(e){return{name:e.name,aborted,message:explicarFalhaAISoap(e)};}finally{window.setTimeout=timer;}});assert.equal(r.name,'TimeoutError');assert.equal(r.aborted,true);assert.match(r.message,/Tempo de resposta/);
+  const r=await page.evaluate(async()=>{const timer=window.setTimeout;window.setTimeout=(fn,ms,...args)=>timer(fn,ms===45000?25:ms,...args);let aborted=false;window.fetch=async(url,options)=>{options.signal.addEventListener('abort',()=>aborted=true);return{ok:true,status:200,json:()=>new Promise(()=>{})};};try{await chamarIASoap({endpoint:endpointAISoapPadrao()},{tipoAcao:'testar_conexao'});}catch(e){return{name:e.name,aborted,message:explicarFalhaAISoap(e)};}finally{window.setTimeout=timer;}});assert.equal(r.name,'TimeoutError');assert.equal(r.aborted,true);assert.match(r.message,/Tempo de resposta/);
  });
  await page.evaluate(()=>{
   fecharAdmin();aplicarPermissoesInterface();go('pn-abertura');const ids=SOAP_IDS_MODULO[prefixoPaginaAtual()];for(const [key,id]of Object.entries(ids))if(document.getElementById(id))document.getElementById(id).value=key.toUpperCase()+': Texto fictício para teste.';

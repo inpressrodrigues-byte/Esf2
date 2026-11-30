@@ -156,6 +156,109 @@
       };caller.append(call);
     }
   }
+  function contextoRetorno(p){
+    const tipo=Object.keys(MODULOS_ATENDIMENTO).find(t=>MODULOS_ATENDIMENTO[t].prefix===p);
+    const scope=escopoDadosClinicos();
+    if(!tipo||!scope.permitido||!CURRENT_AUTH_USER_ID)return null;
+    const interno=window.IdentidadePaciente?.contexto(p,true);
+    const cpf=normalizarCPF(val(MODULOS_ATENDIMENTO[tipo].cpf));
+    const unidade=interno?.unidade||registroTriagem(p)?.unidade||scope.unidade;
+    if(!unidade||(!scope.municipal&&scope.unidade!==unidade)||(!interno?.id&&cpf.length!==11))return null;
+    return {scope:scope.chave,unidade,paciente:interno?.id||cpf,cpf:interno?.id?null:cpf,id:interno?.id||null,tipo:tipo==='Abertura PN'?'Consulta PN':tipo};
+  }
+  function retornoSoap(p){
+    const ctx=contextoRetorno(p);
+    const store=document.getElementById(p+'-retorno-agenda');
+    let dado;
+    try{dado=JSON.parse(store?.value||'null');}catch{return [];}
+    if(!ctx||!dado?.id||dado.paciente!==ctx.paciente||dado.unidade!==ctx.unidade)return [];
+    if(dado.estado==='Aguardando vaga')return ['Retorno incluído na lista de espera para '+dado.tipo+'.'];
+    if(dado.estado!=='Agendado'||!Number.isFinite(Date.parse(dado.horario)))return [];
+    const data=new Date(dado.horario).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'});
+    return ['Retorno agendado em '+data+' com '+dado.profissional+' · '+dado.tipo+'.'];
+  }
+  function mountRetorno(p,host){
+    const details=el('details');details.className='card retorno-agenda';
+    details.append(el('summary','Agendar retorno'));
+    const store=el('textarea'),status=el('p'),body=el('div');
+    store.id=p+'-retorno-agenda';store.className='aps-new';store.hidden=true;
+    status.setAttribute('role','status');
+    details.append(store,status,body);
+    host.append(details);
+    details.ontoggle=()=>{
+      body.replaceChildren();
+      if(!details.open)return;
+      const saved=retornoSoap(p);
+      if(saved.length){status.textContent=saved.join(' ');return;}
+      const ctx=contextoRetorno(p),client=_sb;
+      if(!ctx||!client||window.MODO_OFFLINE){status.textContent='Identifique o paciente e conecte à agenda da UBS para registrar o retorno.';return;}
+      status.textContent='Selecione uma vaga ou registre a necessidade na lista de espera.';
+      const form=el('form');body.append(form);
+      const unit={value:ctx.unidade},day={value:new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'})};
+      const mode=input(form,'Como registrar o retorno','select');
+      mode.append(new Option('Agendar em vaga disponível','Agendado'),new Option('Enviar para lista de espera','Aguardando vaga'));
+      const slots=picker(form,unit,day,{profissional:CURRENT_USER_PROFILE?.nome});
+      mode.onchange=()=>slots.toggle(mode.value==='Agendado');
+      slots.toggle(true);
+      const reason=input(form,'Motivo do retorno','text');reason.maxLength=600;
+      const submit=el('button','Confirmar retorno');submit.type='submit';submit.className='btn btn-p';form.append(submit);
+      const current=()=>_sb===client&&JSON.stringify(contextoRetorno(p))===JSON.stringify(ctx)&&host.closest('.pg')?.classList.contains('on');
+      let requestId=crypto.randomUUID(),lastPayload;
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        if(!current()||submit.disabled||retornoSoap(p).length)return;
+        const vacancy=mode.value==='Agendado'?slots.value():null;
+        const profissional=vacancy?.profissional||CURRENT_USER_PROFILE?.nome;
+        if(!profissional||mode.value==='Agendado'&&!vacancy){status.textContent='Selecione uma vaga e um profissional para continuar.';return;}
+        const payload={unidade:ctx.unidade,cpf:ctx.cpf,profissional,estado:mode.value,
+          motivo:['Retorno · '+ctx.tipo,reason.value.trim()].filter(Boolean).join(' · '),
+          horario:vacancy?.inicio||null,horario_id:vacancy?.id||null};
+        if(ctx.id)payload.paciente_id=ctx.id;
+        const signature=JSON.stringify(payload);
+        if(lastPayload&&signature!==lastPayload)requestId=crypto.randomUUID();
+        lastPayload=signature;
+        submit.disabled=true;status.textContent='Confirmando na agenda…';
+        try{
+          const result=await client.from('agenda_ubs').insert({...payload,id:requestId}).select('id,estado,horario,profissional,unidade').maybeSingle();
+          if(!current()||!form.isConnected)return;
+          if(result.error||result.data?.id!==requestId||result.data.unidade!==ctx.unidade||result.data.estado!==payload.estado)throw Error();
+          store.value=JSON.stringify({...result.data,paciente:ctx.paciente,tipo:ctx.tipo});
+          store.dispatchEvent(new Event('input',{bubbles:true}));
+          window.SOAPEtapas?.syncRecord(p);
+          status.textContent=retornoSoap(p).join(' ');
+          body.replaceChildren();
+        }catch{if(current()&&form.isConnected)status.textContent='Retorno sem confirmação. Verifique a vaga ou a conexão antes de tentar novamente.';}
+        finally{submit.disabled=false;}
+      };
+    };
+  }
+  async function finalizarNaAgenda(p,registroId){
+    const ctx=registroTriagem(p),client=_sb,scope=escopoDadosClinicos().chave;
+    if(!ctx||!client||window.MODO_OFFLINE||!registroId)return false;
+    const current=()=>_sb===client&&scope===escopoDadosClinicos().chave&&registroTriagem(p)?.id===ctx.id
+      &&window.ESFUsability?.registroSalvo()===registroId;
+    try{
+      await sincronizarAtendimentosPendentes();
+      if(!current())return false;
+      const registro=carregarAtendimentos().find(a=>a.id===registroId&&a.synced===true&&a.unidade===ctx.unidade);
+      if(!registro)return false;
+      const link=JSON.parse(registro.dados?.[p+'-triagem-agenda']||'null');
+      if(!link||link.id!==ctx.id||link.unidade!==ctx.unidade||link.cpf!==ctx.cpf||link.paciente_id!==ctx.paciente_id)return false;
+      const consulta=await client.from('agenda_ubs').select('id,versao,estado,cpf,paciente_id')
+        .eq('id',ctx.id).eq('unidade',ctx.unidade).maybeSingle();
+      if(consulta.error||!current()||!consulta.data||String(consulta.data.paciente_id||'')!==String(ctx.paciente_id||'')||
+        (!ctx.paciente_id&&String(consulta.data.cpf||'')!==ctx.cpf))return false;
+      if(consulta.data.estado==='Concluído')return true;
+      if(!['Em atendimento','Em observação','Respondido'].includes(consulta.data.estado))return false;
+      const fim=await client.from('agenda_ubs').update({estado:'Concluído'})
+        .eq('id',ctx.id).eq('unidade',ctx.unidade).eq('versao',consulta.data.versao).select('id,estado').maybeSingle();
+      return current()&&!fim.error&&fim.data?.id===ctx.id&&fim.data?.estado==='Concluído';
+    }catch{return false;}
+  }
+  function tipoRetorno(row){
+    const tipo=String(row?.motivo||'').match(/^(?:Retorno|Consulta) · ([^·]+?)(?: · |$)/)?.[1]?.trim();
+    return tipo&&Object.hasOwn(MODULOS_ATENDIMENTO,tipo)&&moduloAtivo(MODULOS_ATENDIMENTO[tipo].page)?tipo:'';
+  }
   document.addEventListener('DOMContentLoaded',()=>{
     for(const cfg of Object.values(MODULOS_ATENDIMENTO)){
       const page=document.getElementById('pg-'+cfg.page),tabs=page?.querySelector('.tabs');if(!tabs)continue;
@@ -166,5 +269,5 @@
       const cpf=document.getElementById(cfg.cpf);cpf?.addEventListener('input',()=>{if(store.value){renderEncounter(cfg.prefix);if(out.hidden)store.value='';}});
     }
   });
-  window.AgendaClinica={slots,clock,picker,availability,triage,summary,encounter,renderEncounter,triagemSoap};
+  window.AgendaClinica={slots,clock,picker,availability,triage,summary,encounter,renderEncounter,triagemSoap,mountRetorno,retornoSoap,tipoRetorno,finalizarNaAgenda};
 })();

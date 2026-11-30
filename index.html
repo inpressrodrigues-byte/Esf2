@@ -11,6 +11,7 @@
 <script defer src="assets/sinan-geometria.js"></script>
 <script defer src="assets/sinan-investigacao.js"></script>
 <script src="assets/ai-transport.js"></script>
+<script src="assets/ambiente-prumo.js"></script>
 <script src="assets/conexao-publica.js"></script>
 <script>
 let _sb = null;
@@ -114,6 +115,7 @@ async function carregarDependenciaRede(nome,teste){
   return false;
 }
 async function inicializarSupabase(){
+  if(!await carregarConexaoPrumo())return false;
   const ok=await carregarDependenciaRede('supabase',()=>!!window.supabase?.createClient);
   if(ok&&!_sb)_sb=window.supabase.createClient(_SB_URL,_SB_KEY);
   return !!_sb;
@@ -6479,9 +6481,12 @@ document.addEventListener('input',e=>{
 function alertasVermelhosSoap(prefix){
   const raw=textoConsultaCentral(prefix),txt=textoAchadosAtuais(raw),a=[];
   const prenatal=prefix==='pna'||prefix==='pnc';
+  if(ProtocoloConsulta.convulsaoRecente(raw))a.push('Crise convulsiva recente relatada. Conferir consciência, respiração, sinais vitais e fase da crise para definir a prioridade.');
+  const gestacaoRelatada=prefix==='smu'&&val('smu-gestante')==='Sim'||/\bgestante\b/.test(txt);
+  if(!prenatal&&gestacaoRelatada&&/sangramento|perda de liquido/.test(txt))a.push('Sangramento ou perda de líquido em gestação relatada. Priorizar avaliação obstétrica.');
   if(prenatal){
     const [pas,pad]=lerPA(val(prefix+'-pa'));
-    if((prefix==='pnc'&&val('pnc-sang-atual')==='Sim')||/sangramento (?:vaginal|gestacional)/.test(txt))a.push('Sangramento gestacional registrado: avaliar urgência obstétrica conforme protocolo.');
+    if((prefix==='pnc'&&val('pnc-sang-atual')==='Sim')||ProtocoloConsulta.sangramentoRelatado(raw))a.push('Sangramento gestacional registrado: avaliar urgência obstétrica conforme protocolo.');
     if(/perda de liquido/.test(txt))a.push('Perda de líquido registrada: avaliar bolsa rota e urgência obstétrica conforme protocolo.');
     if(/(?:reducao|diminuicao) (?:de mf|dos movimentos fetais)|movimentos fetais interrompidos/.test(txt)||/^(?:Diminuíd|Ausent)/i.test(val(prefix+'-mf')))a.push('Redução ou ausência de movimentos fetais: avaliar vitalidade fetal e fluxo obstétrico.');
     if(pas>=160||pad>=110||/cefaleia[^|]*escotoma|dor epigastrica|dor em hcd/.test(txt))a.push('PA ou sintomas de gravidade na gestação: priorizar avaliação imediata conforme protocolo.');
@@ -8597,7 +8602,7 @@ document.addEventListener('click',e=>{
 },true);
 const AI_SOAP_CONFIG_KEY='esf_ai_soap_config_v1';
 let AI_SOAP_PENDENCIAS={};
-const AI_SOAP_ENDPOINT_PADRAO='https://mcmletzjgykhwknshacg.supabase.co/functions/v1/clever-processor';
+function endpointAISoapPadrao(){return _SB_URL?_SB_URL+'/functions/v1/clever-processor':''}
 function lerConfigAISoap(){
   let enabled=true;
   try{
@@ -8608,7 +8613,7 @@ function lerConfigAISoap(){
       if(raw!==sanitized)localStorage.setItem(AI_SOAP_CONFIG_KEY,sanitized);
     }
   }catch{}
-  return {enabled,endpoint:AI_SOAP_ENDPOINT_PADRAO};
+  return {enabled,endpoint:endpointAISoapPadrao()};
 }
 lerConfigAISoap();
 function preencherAdminAISoap(){
@@ -8617,7 +8622,7 @@ function preencherAdminAISoap(){
   const st=document.getElementById('ai-soap-status');if(st)st.textContent=c.enabled?'IA SOAP configurada neste dispositivo. Use o botão “IA SOAP” após gerar o SOAP local.':'IA SOAP desativada neste dispositivo.';
 }
 function lerFormAISoap(){
-  return {enabled:!!document.getElementById('ai-soap-enabled')?.checked,endpoint:AI_SOAP_ENDPOINT_PADRAO};
+  return {enabled:!!document.getElementById('ai-soap-enabled')?.checked,endpoint:endpointAISoapPadrao()};
 }
 function explicarFalhaAISoap(e,cfg){return ESFAITransport.explain(e);}
 function salvarConfigAISoap(){
@@ -8861,12 +8866,12 @@ async function cabecalhosIASegura(){
 function modeloEdgeFunctionAISoap(){return 'Use supabase/functions/clever-processor para Gemini. A função corrigida exige sessão e permissão de IA, limite de uso e GEMINI_API_KEY no servidor. Consulte supabase/README.md. Não use o modelo OpenAI para esta configuração Gemini.';}
 async function copiarModeloEdgeFunctionAISoap(){await copiarTextoSeguro(modeloEdgeFunctionAISoap(),'Instruções da função Gemini copiadas.');}
 async function chamarIASoap(cfg,payload){
-  if(cfg.endpoint!==AI_SOAP_ENDPOINT_PADRAO)throw new Error('A IA SOAP usa a função oficial do PRUMO.');
+  if(!endpointAISoapPadrao()||cfg.endpoint!==endpointAISoapPadrao())throw new Error('A IA SOAP usa a função oficial do PRUMO.');
   const start=performance.now(),controller=new AbortController();let timer;
   const body={tipoAcao:payload.tipoAcao,tipoConsulta:payload.tipoConsulta,dadosConsulta:{soapLocal:payload.dadosConsulta?.soapLocal}};
   try{
     const {response,data}=await Promise.race([
-      (async()=>{const headers=await cabecalhosIASegura();const response=await fetch(AI_SOAP_ENDPOINT_PADRAO,{method:'POST',headers,body:JSON.stringify(body),signal:controller.signal,redirect:'error'});return {response,data:await ESFAITransport.readResponse(response)};})(),
+      (async()=>{const headers=await cabecalhosIASegura();const response=await fetch(endpointAISoapPadrao(),{method:'POST',headers,body:JSON.stringify(body),signal:controller.signal,redirect:'error'});return {response,data:await ESFAITransport.readResponse(response)};})(),
       new Promise((_,reject)=>timer=setTimeout(()=>{controller.abort();reject(new DOMException('Tempo de resposta excedido.','TimeoutError'));},45000))
     ]);
     window.ULTIMO_DIAGNOSTICO_IA={hora:new Date().toISOString(),status:response.status,tempoMs:Math.round(performance.now()-start),modelo:data.modelo||'',requestId:data.requestId};
@@ -9706,7 +9711,7 @@ document.querySelectorAll('[onclick*="go("]').forEach(btn => {
           <thead><tr><th>Profissional e escopo</th><th>Histórico</th><th>Modo TESTE</th><th>IA SOAP</th><th>Documentos/PDF</th><th>Protocolos</th><th>Gerenciar relatos</th><th>Admin</th></tr></thead>
           <tbody id="admin-users-tbody"><tr><td colspan="8" style="text-align:center;color:var(--tx2);padding:20px">Carregando permissões...</td></tr></tbody>
         </table>
-        <a class="btn btn-s" style="margin-top:12px" href="https://supabase.com/dashboard/project/mcmletzjgykhwknshacg/auth/users" target="_blank" rel="noopener">Criar ou desativar contas</a>
+        <a class="btn btn-s" style="margin-top:12px" id="admin-supabase-usuarios" href="https://supabase.com/dashboard" target="_blank" rel="noopener">Criar ou desativar contas</a>
       </div>
     </div>
     <div class="admin-section active" id="admin-sec-atendimentos">
@@ -9736,6 +9741,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const status=document.getElementById('auth-connection-status'),err=document.getElementById('auth-err-login');
   if(status)status.textContent='Conectando ao login seguro...';
   const conectado=await inicializarSupabase();
+  if(!_SB_URL){
+    invalidarSessaoOffline();
+    if(status)status.textContent='Ambiente de avaliação sem banco de homologação configurado.';
+    if(err){err.textContent='O login ficará indisponível neste ambiente até configurar um Supabase separado.';err.style.display='block';}
+    return;
+  }
   if(!conectado){
     if(entrarModoOffline()){
       if(status)status.textContent='';
@@ -9748,6 +9759,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   try{
     const { data: { session } } = await comLimite(_sb.auth.getSession(),9000,'O serviço de login não respondeu. A rede da unidade pode estar bloqueando o Supabase.');
     verificarAcesso(session);
+    const usuarios=document.getElementById('admin-supabase-usuarios');
+    if(usuarios)usuarios.href='https://supabase.com/dashboard/project/'+new URL(_SB_URL).hostname.split('.')[0]+'/auth/users';
     if(status)status.textContent='Acesse sua conta.';
     _sb.auth.onAuthStateChange((event, session) => { setTimeout(()=>verificarAcesso(session,event),0); });
   }catch(e){
@@ -9769,11 +9782,12 @@ async function diagnosticarConexao(){
     try{await comLimite(fetch(url,{mode:'no-cors',cache:'no-store'}),5000);linhas.push(`${nome}: acessível`)}
     catch(e){linhas.push(`${nome}: BLOQUEADO ou sem resposta`)}
   };
-  await testar('Banco/login Supabase',_SB_URL+'/auth/v1/health');
+  if(await carregarConexaoPrumo())await testar('Banco/login Supabase',_SB_URL+'/auth/v1/health');
+  else linhas.push('Banco de homologação não configurado.');
   await testar('Bibliotecas CDN','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2');
   out.textContent=linhas.join('\n')+'\n\nSolicitar à TI a liberação HTTPS (porta 443) de:\n'+[
     location.hostname,
-    'mcmletzjgykhwknshacg.supabase.co',
+    _SB_URL&&new URL(_SB_URL).hostname,
     'cdn.jsdelivr.net',
     'unpkg.com',
     'cdnjs.cloudflare.com',
@@ -11074,7 +11088,7 @@ function corDemandaPorDados(){
   const q=val('ger-complaints'),a=val('ger-alerts');
   const texto=textoAchadosAtuais(q,a,val('ger-queixa'),val('ger-hma'),val('ger-gravidade'),val('ger-motivo'));
   const vermelho=deficitNeurologicoSubito(texto)||/dor toracica|dispneia grave|saturacao baixa|cianose|confusao mental|alteracao neurologica|crise em atividade|rebaixamento|anafilaxia|edema de face|edema de lingua|hipotensao|samu|vaga zero|ideacao suicida|plano suicida|tentativa recente|surto psicotico|sangramento intenso|blumberg positivo|dor abdominal moderada\/grave|pa muito elevada|hipoglicemia importante|perda visual subita|face\/vias aereas/.test(texto);
-  const amarelo=/dor intensa|febre associada|febre persistente|gestante|defesa muscular|massa abdominal|vomitos persistentes|sinais de desidratacao|ferida em pe diabetico|necrose|exsudato purulento|odor forte|violencia sexual|teste reagente|dor pelvica importante|animal desaparecido|queimadura[^|]*grande|idoso fragil|crianca pequena|resultado critico|hiperglicemia|pa elevada/.test(texto);
+  const amarelo=ProtocoloConsulta.convulsaoRecente([val('ger-queixa'),val('ger-hma')].join(' | '))||/dor intensa|febre associada|febre persistente|gestante|defesa muscular|massa abdominal|vomitos persistentes|sinais de desidratacao|ferida em pe diabetico|necrose|exsudato purulento|odor forte|violencia sexual|teste reagente|dor pelvica importante|animal desaparecido|queimadura[^|]*grande|idoso fragil|crianca pequena|resultado critico|hiperglicemia|pa elevada/.test(texto);
   const verde=/dor leve|sintomas sugestivos de gravidez|irregularidade menstrual|disuria|corrimento|febre|tosse|odinofagia|demanda.*clinica|vacina atrasada|resultado de exame|queixa aguda/.test(texto)||q;
   if(vermelho)return{cor:'Vermelho',criterio:'Sinal de alto risco identificado: atendimento imediato, presença médica obrigatória e acionar urgência/SAMU/Vaga Zero se necessário.',acao:'Intervenção imediata da equipe, monitoramento, presença médica obrigatória e registro do acionamento/estabilização.'};
   if(amarelo)return{cor:'Amarelo',criterio:'Sinal de risco moderado ou condição especial identificada: atendimento prioritário no mesmo turno.',acao:'Priorizar avaliação no mesmo turno, monitorar e ofertar medidas de conforto enquanto aguarda.'};

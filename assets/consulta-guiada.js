@@ -77,8 +77,9 @@
     const immediate=priority==='Vermelho'||(p==='ger'&&corDemandaPorDados().cor==='Vermelho')||deficitNeurologicoSubito(current)||/anafilaxia|instabilidade hemodinamica|choque anafilatico/.test(current);
     const alerts=[...pages.get(p).page.querySelectorAll('.alert-chip.selected,[data-priority]:checked')].map(e=>R.norm(e.dataset.priority||e.textContent)).join(' ');
     const perigo=/sangramento intenso|instabilidade|choque|violencia sexual|dor pelvica importante|perda de liquido|vomitos? persistentes?|desidratacao|dor abdominal intensa|alteracao neurologica|saturacao baixa|dispneia intensa|dificuldade importante para engolir|edema de (?:lingua|glote)/;
-    const redFlag=immediate||perigo.test(alerts)||perigo.test(current);
     const gestacao=ctx.gestante==='Sim'&&!ctx.pregnancyConflict;
+    const sangramentoObstetrico=gestacao&&R.sangramentoRelatado(text);
+    const redFlag=immediate||sangramentoObstetrico||perigo.test(alerts)||perigo.test(current);
     const pa=value(p,'pa').match(/(\d{2,3})\s*[x/]\s*(\d{2,3})/i);
     const obstetricos=[current];
     if(value(p,'sang-atual')==='Sim')obstetricos.push('sangramento vaginal');
@@ -90,7 +91,8 @@
       ['dor','perdaliquido','sangra','mobilizacao'].some(k=>value(p,'corr-'+k)==='Sim');
     const pn=gestacao?QueixasGestacao.avaliar(obstetricos.join(' | '),{ig:ctx.ig,alarme}):null;
     const output=pn?.items.slice()||[],matches=R.match(text);
-    const alertas=redFlag||ctx.alarmeSistemico||Boolean(pn?.alarme);
+    const criseRecente=R.convulsaoRecente(text);
+    const alertas=redFlag||criseRecente||ctx.alarmeSistemico||Boolean(pn?.alarme);
     if(/\bdengue\b/.test(current)||/\bsuspeita (?:de )?dengue\b/.test(declarados)&&!/nega|descart|sem suspeita/.test(declarados))output.push(dengue(p,ctx));
     for(const rule of matches){
       if(pn?.cobertas.has(rule.title))continue;
@@ -104,6 +106,7 @@
         item.priority=immediate?'Atendimento imediato. Acionar a equipe e seguir o fluxo de urgência.':'Priorizar avaliação '+(gestacao?'médica/obstétrica':'médica')+' pelo sinal de alerta associado.';
         item.treatment=rule.care;
       }
+      if(criseRecente&&!redFlag&&/convuls/i.test(rule.title))item.priority='Avaliação prioritária. Verifique consciência, respiração, sinais vitais e se a crise permanece em atividade.';
       if(rule.kit==='corrimento'){
         const women=window.SaudeMulherRegras;
         const pattern={cand:/candidiase/,bv:/vaginose bacteriana/,tri:/tricomon[ií]ase/,cerv:/cervicite/};
@@ -153,8 +156,9 @@
       const drug=!hypothesis&&prefix==='ist'&&ctx.adult&&(ctx.gestante==='Não'||ctx.male)&&!ctx.urgent&&!redFlag;
       output.push({title:specific||title,care:d.conduta,note:d.observacoes&&!d.observacoes.startsWith('Revisar critérios clínicos')?d.observacoes:'',treatment:drug?[d.medicacao,d.dosagem].filter(Boolean).join(' '):'',refs:[addRef(d.fonte,d.url)]});
     }
-    if(['pna','pnc'].includes(p)&&Number.isFinite(ctx.ig)){
-      const id=ctx.ig<14?'pn1':ctx.ig<28?'pn2':'pn3',built=ExamesRegras.build(id,ctx);
+    if(!alertas&&['pna','pnc'].includes(p)&&Number.isFinite(ctx.ig)){
+      const trimestre=ctx.ig<14?1:ctx.ig<28?2:3;
+      const id='pn'+trimestre+'-2026',built=ExamesRegras.build(id,ctx);
       output.push({title:built.name,exams:built.items.filter(x=>x.selected).map(x=>x.name).join(' · '),kit:id,refs:[addRef('Pré-natal de Toledo · 5ª edição, exames por trimestre, p. 44–48',Prenatal2026.urlForPage(44))]});
     }
     const alergias=R.norm([value(p,'alergia'),value(p,'alergias')].join(' '));
@@ -267,12 +271,22 @@
           wrap.append(select);grid.append(wrap);
         }section.append(grid);
       }
+      const status=tag('p','care-status',item.alarm||item.priority?'Atenção · revisar gravidade':
+        item.medication||item.treatment?'Revisão profissional · conferir critérios e contraindicações':'Avaliação complementar · revisar os dados registrados');
+      status.dataset.estado=item.alarm||item.priority?'alerta':'revisao';
+      section.append(status);
       if(item.priority&&!item.prenatal2026)section.append(tag('p','care-priority',item.priority));
       if(!item.prenatal2026){
         line(section,'Medicação prevista no protocolo',item.medication);
         line(section,'Conduta',item.care);line(section,'Tratamento / manejo',item.treatment);
       }
       line(section,'Exames e avaliação',item.exams);
+      if(item.kit==='itu'&&!item.alarm){
+        const checks=tag('details','care-previous');
+        checks.append(tag('summary','','O que conferir na queixa urinária'),
+          tag('p','','Investigue febre, dor lombar, sangue na urina, episódios anteriores e sinais de complicação. Confira possibilidade de gestação quando aplicável.'));
+        section.append(checks);
+      }
       if(item.note)section.append(tag('p','care-note',item.note));
       const links=tag('div','care-links');
       for(const ref of item.refs||[]){
@@ -280,6 +294,15 @@
         const link=tag('a','',ref.title);link.href=ref.url;link.target='_blank';link.rel='noopener';links.append(link);
       }
       section.append(links);
+      const originals=(item.refs||[]).map(ref=>R.documentos.find(doc=>ref.url?.split('#')[0]===doc.url)).filter(Boolean);
+      if(!item.prenatal2026&&originals.length){
+        const protocolo=originals[0];
+        const meta=tag('details','care-previous');
+        meta.append(tag('summary','','Referência do protocolo'),
+          tag('p','',protocolo.titulo+' · '+protocolo.orgao+' · '+protocolo.versao),
+          tag('p','','Homologação do uso no PRUMO pendente.'));
+        section.append(meta);
+      }
       if(item.kit&&byId(p+'-exkit-painel')){
         const order=tag('button','btn btn-s','Revisar pedido de exames');order.type='button';
         order.onclick=()=>{

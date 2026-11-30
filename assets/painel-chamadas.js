@@ -67,6 +67,7 @@
   }
   async function poll(){
     if(!token||!/^[0-9a-f-]{36}$/i.test(token)){clear('Painel sem vínculo');get('situacao').textContent='Abra este painel pelo link da agenda da UBS.';return;}
+    if(!await carregarConexaoPrumo()){clear('Painel indisponível neste ambiente');get('situacao').textContent='Configure um banco isolado para usar este painel.';return;}
     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),7000);
     try{
       const r=await fetch(_SB_URL+'/rest/v1/rpc/agenda_painel_ler',{method:'POST',headers:{apikey:_SB_KEY,'Content-Type':'application/json'},body:JSON.stringify({chave:token}),signal:controller.signal,cache:'no-store',credentials:'omit'});
