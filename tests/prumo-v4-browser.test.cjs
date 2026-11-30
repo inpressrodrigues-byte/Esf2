@@ -5,7 +5,7 @@ const http=require('node:http');
 const {chromium}=process.env.ESF_PLAYWRIGHT_PATH?require(process.env.ESF_PLAYWRIGHT_PATH):require('playwright');
 const root=path.resolve(__dirname,'..');
 const server=http.createServer((req,res)=>{
-  if(req.url==='/api/prumo-ambiente')return res.writeHead(503,{'Content-Type':'application/json'}).end('{}');
+  if(req.url==='/api/prumo-ambiente')return res.writeHead(503,{'Content-Type':'application/json'}).end(JSON.stringify({code:'PRUMO_HOMOLOGACAO_SEM_BANCO'}));
   const file=path.resolve(root,'.'+(req.url==='/'?'/index.html':req.url.split('?')[0]));
   if(!file.startsWith(root+path.sep))return res.writeHead(403).end();
   try{
@@ -28,10 +28,52 @@ const server=http.createServer((req,res)=>{
       return url.startsWith(base+'/')?route.continue():route.abort();
     });
     await page.goto(base,{waitUntil:'domcontentloaded'});
-    await page.getByText('Ambiente de avaliação sem banco de homologação configurado.',{exact:true}).waitFor();
+    await page.getByText(/O login do Preview aguarda a configuração/).waitFor();
+    assert.equal(await page.locator('#auth-credenciais').isHidden(),true);
+    assert.equal(await page.getByRole('link',{name:'Abrir site principal'}).getAttribute('href'),'https://esf2.vercel.app/');
+    await page.evaluate(async()=>{
+      document.getElementById('auth-email').value='pessoa@example.test';
+      document.getElementById('auth-pass').value='sequencia-ficticia';
+      await authLogin();
+      await recuperarSenha();
+      await diagnosticarConexao();
+    });
+    assert.equal(await page.locator('#auth-err-login').isHidden(),true);
+    assert.equal(await page.locator('#auth-email').inputValue(),'');
+    assert.equal(await page.locator('#auth-pass').inputValue(),'');
     assert.equal(await page.evaluate(()=>inicializarSupabase()),false);
     assert.ok(!network.some(url=>url.includes('mcmletzjgykhwknshacg.supabase.co')));
-    console.log('PASS Preview sem configuração mantém login fechado e não envia requisições ao Supabase de produção');
+    console.log('PASS Preview sem banco oculta as credenciais, indica o site principal e bloqueia ações de autenticação');
+
+    const preview=await browser.newPage({serviceWorkers:'block'});
+    let response={status:502,body:{message:'Falha fictícia na configuração'}};
+    await preview.route('**/*',route=>{
+      const url=route.request().url();
+      if(url===base+'/api/prumo-ambiente')return route.fulfill({status:response.status,json:response.body});
+      return url.startsWith(base+'/')?route.continue():route.abort();
+    });
+    await preview.addInitScript(()=>{
+      window.supabase={createClient(url){
+        window.backendUsadoNoTeste=url;
+        return {auth:{getSession:async()=>({data:{session:null}}),onAuthStateChange(){},
+          async signInWithPassword({email}){window.loginFicticio=email;return {data:null,error:{message:'Invalid login credentials'}};}}};
+      }};
+    });
+    await preview.goto(base,{waitUntil:'domcontentloaded'});
+    await preview.getByText(/A configuração do login no Preview está indisponível/).waitFor();
+    assert.equal(await preview.locator('#auth-credenciais').isHidden(),true);
+    const staging='https://dddddddddddddddddddd.supabase.co';
+    response={status:200,body:{url:staging,key:'sb_publishable_chave_sintetica_teste'}};
+    await preview.reload({waitUntil:'domcontentloaded'});
+    await preview.getByText('Acesse sua conta.',{exact:true}).waitFor();
+    await preview.getByLabel('Email ou usuário').fill('pessoa@example.test');
+    await preview.getByLabel('Senha',{exact:true}).fill('sequencia-ficticia');
+    await preview.getByRole('button',{name:'Entrar',exact:true}).click();
+    await preview.getByText('Email ou senha incorretos.',{exact:true}).waitFor();
+    assert.deepEqual(await preview.evaluate(()=>[window.backendUsadoNoTeste,window.loginFicticio]),[staging,'pessoa@example.test']);
+    assert.equal(await preview.locator('#auth-preview-acoes').isHidden(),true);
+    await preview.close();
+    console.log('PASS Falha temporária tem mensagem própria e banco isolado válido habilita o login');
 
     await page.evaluate(()=>{
       CURRENT_AUTH_USER_ID='prumo-teste-v4';

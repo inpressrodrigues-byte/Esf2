@@ -9607,15 +9607,20 @@ document.querySelectorAll('[onclick*="go("]').forEach(btn => {
   <div class="auth-card">
     <div class="auth-logo" aria-label="PRUMO APS"><span class="prumo-mark" aria-hidden="true">P</span><div class="prumo-wordmark"><strong>PRUMO <small>APS</small></strong></div></div>
     <div id="auth-login-view">
-      <div class="auth-title">Entrar</div>
-      <div class="auth-sub" id="auth-connection-status">Preparando acesso seguro...</div>
+      <div class="auth-title" id="auth-title">Entrar</div>
+      <div class="auth-sub" id="auth-connection-status" role="status">Preparando acesso seguro...</div>
       <div class="auth-err" id="auth-err-login" role="status" aria-live="polite"></div>
-      <div class="auth-field"><label for="auth-email">Email ou usuário</label><input type="text" id="auth-email" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
-      <div class="auth-field"><label for="auth-pass">Senha</label><input type="password" id="auth-pass" autocomplete="current-password"></div>
-      <div class="auth-recovery"><button class="auth-link" type="button" onclick="recuperarSenha()">Esqueci minha senha</button></div>
-      <button class="auth-btn" id="auth-login-btn" onclick="authLogin()">Entrar</button>
-      <div class="auth-footer"><div class="auth-switch">Acesso restrito. Contas pelo administrador.</div><button class="auth-link auth-help" type="button" onclick="diagnosticarConexao()">Diagnóstico de conexão</button></div>
-      <div id="auth-network-diagnostic" style="display:none;margin-top:12px;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--sf2);font-size:11px;line-height:1.55;white-space:pre-wrap"></div>
+      <div id="auth-credenciais" hidden>
+        <div class="auth-field"><label for="auth-email">Email ou usuário</label><input type="text" id="auth-email" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+        <div class="auth-field"><label for="auth-pass">Senha</label><input type="password" id="auth-pass" autocomplete="current-password"></div>
+        <div class="auth-recovery"><button class="auth-link" type="button" onclick="recuperarSenha()">Esqueci minha senha</button></div>
+        <button class="auth-btn" id="auth-login-btn" onclick="authLogin()">Entrar</button>
+        <div class="auth-footer"><div class="auth-switch">Acesso restrito. Contas pelo administrador.</div><button class="auth-link auth-help" type="button" onclick="diagnosticarConexao()">Diagnóstico de conexão</button></div>
+        <div id="auth-network-diagnostic" style="display:none;margin-top:12px;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--sf2);font-size:11px;line-height:1.55;white-space:pre-wrap"></div>
+      </div>
+      <div id="auth-preview-acoes" hidden>
+        <a class="auth-btn" href="https://esf2.vercel.app/">Abrir site principal</a>
+      </div>
     </div>
   </div>
 </div>
@@ -9737,16 +9742,26 @@ document.querySelectorAll('[onclick*="go("]').forEach(btn => {
 <script>
 // --- SUPABASE AUTH & ADMIN LOGIC ---
 
+function mostrarAcessoPreview(){
+  invalidarSessaoOffline();
+  document.getElementById('auth-title').textContent='Ambiente de avaliação';
+  document.getElementById('auth-connection-status').textContent=estadoConexaoPrumo==='sem-banco'
+    ?'O login do Preview aguarda a configuração de um banco de homologação separado.'
+    :'A configuração do login no Preview está indisponível. Recarregue a página para tentar novamente.';
+  document.getElementById('auth-credenciais').hidden=true;
+  document.getElementById('auth-preview-acoes').hidden=false;
+  for(const id of ['auth-email','auth-pass'])document.getElementById(id).value='';
+  const aviso=document.getElementById('auth-err-login');
+  aviso.textContent='';
+  aviso.style.display='none';
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   const status=document.getElementById('auth-connection-status'),err=document.getElementById('auth-err-login');
   if(status)status.textContent='Conectando ao login seguro...';
   const conectado=await inicializarSupabase();
-  if(!_SB_URL){
-    invalidarSessaoOffline();
-    if(status)status.textContent='Ambiente de avaliação sem banco de homologação configurado.';
-    if(err){err.textContent='O login ficará indisponível neste ambiente até configurar um Supabase separado.';err.style.display='block';}
-    return;
-  }
+  if(!_SB_URL){mostrarAcessoPreview();return;}
+  document.getElementById('auth-credenciais').hidden=false;
   if(!conectado){
     if(entrarModoOffline()){
       if(status)status.textContent='';
@@ -9776,14 +9791,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 async function diagnosticarConexao(){
+  if(!_SB_URL){mostrarAcessoPreview();return;}
   const out=document.getElementById('auth-network-diagnostic');out.style.display='block';out.textContent='Testando conexão...';
   const linhas=[`Site atual: ${location.hostname||'arquivo local'} — OK`];
   const testar=async(nome,url)=>{
     try{await comLimite(fetch(url,{mode:'no-cors',cache:'no-store'}),5000);linhas.push(`${nome}: acessível`)}
     catch(e){linhas.push(`${nome}: BLOQUEADO ou sem resposta`)}
   };
-  if(await carregarConexaoPrumo())await testar('Banco/login Supabase',_SB_URL+'/auth/v1/health');
-  else linhas.push('Banco de homologação não configurado.');
+  await testar('Banco/login Supabase',_SB_URL+'/auth/v1/health');
   await testar('Bibliotecas CDN','https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2');
   out.textContent=linhas.join('\n')+'\n\nSolicitar à TI a liberação HTTPS (porta 443) de:\n'+[
     location.hostname,
@@ -10062,6 +10077,7 @@ function verificarAcesso(session,event) {
 }
 
 async function authLogin() {
+  if(!_SB_URL){mostrarAcessoPreview();return;}
   let email = document.getElementById('auth-email').value.trim();
   const pass = document.getElementById('auth-pass').value;
   const errDiv = document.getElementById('auth-err-login');
@@ -10095,6 +10111,7 @@ async function authLogin() {
 }
 
 async function recuperarSenha(){
+  if(!_SB_URL){mostrarAcessoPreview();return;}
   const errDiv = document.getElementById('auth-err-login');
   let email = (document.getElementById('auth-email').value || '').trim();
   if(!email){

@@ -310,3 +310,5 @@ body.ux-prumo[data-surface=light]{color-scheme:light}
 .ux-prumo .care-status[data-estado="alerta"] { color:var(--rose); }
 
 .ux-prumo #toast { pointer-events:none; }
+
+#auth-preview-acoes .auth-btn { display:block; text-align:center; text-decoration:none; }

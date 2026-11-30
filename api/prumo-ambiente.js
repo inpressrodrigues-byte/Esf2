@@ -10,6 +10,6 @@ module.exports=function(req,res){
     res.setHeader('Allow','GET');
     return res.status(405).json({message:'Método não permitido'});
   }
-  if(!config)return res.status(503).json({message:'Homologação sem banco isolado'});
+  if(!config)return res.status(503).json({code:'PRUMO_HOMOLOGACAO_SEM_BANCO',message:'Homologação sem banco isolado'});
   return res.status(200).json(config);
 };
