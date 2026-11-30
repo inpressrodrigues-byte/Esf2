@@ -76,6 +76,7 @@
     }
     if(p==='sm'){
       move(byId('sm-2')?.querySelector('.protocol-picker'),'s');
+      model.legacy.before(byId('sm-agudo-alerta'));
       card('sm-ev-ts','a');
     }
     if(p==='ist')move(byId('ist-aconselhamento'),'p');
@@ -183,11 +184,41 @@
     }
   }
 
+  const fieldTitles={
+    'Impressão clínica registrada':'',
+    'Plano em texto livre':'',
+    'Problemas avaliados (CIAP-2)':'Problemas avaliados (CIAP-2)',
+    'Orientações registradas no Planejamento':'Orientações realizadas',
+    'Resultados de exames vinculados':'Resultados de exames',
+    'Acolhimento da UBS':'Medidas do acolhimento da UBS'
+  };
+  function textoFinal(raw){
+    let previousBlank=false;
+    const out=[];
+    for(const line of String(raw||'').split(/\r?\n/)){
+      const match=line.trim().match(/^\[(?:(Fim:)\s*)?(.+)\]$/);
+      if(match&&(Object.hasOwn(fieldTitles,match[2])||match[2]==='Fim dos resultados vinculados')){
+        if(!match[1]&&fieldTitles[match[2]])out.push(fieldTitles[match[2]]+':');
+        continue;
+      }
+      if(line.trim()||!previousBlank)out.push(line);
+      previousBlank=!line.trim();
+    }
+    return out.join('\n').trim();
+  }
+  function confirmarRegeneracao(p){
+    const altered=pages.get(p)?.altered;
+    if(!altered?.value&&!(typeof ATENDIMENTO_EM_EDICAO!=='undefined'&&ATENDIMENTO_EM_EDICAO))return true;
+    if(!window.confirm('O SOAP tem texto editado ou recuperado do histórico. Substituir a evolução pelo texto gerado a partir dos campos atuais?'))return false;
+    if(altered)altered.value='';
+    return true;
+  }
   function syncRecord(p){
     const ids=SOAP_IDS_MODULO[p];
     if(!ids||!pages.has(p)||!Object.values(ids).some(id=>byId(id)?.value.trim()))return;
     const manual=key=>[byId(p+'-manual-'+key)?.value.trim()].filter(Boolean);
-    const keys=[['a','Impressão clínica registrada',manual('avaliacao')],
+    const keys=[['o','Acolhimento da UBS',window.AgendaClinica?.triagemSoap(p)||[]],
+      ['a','Impressão clínica registrada',manual('avaliacao')],
       ['p','Plano em texto livre',manual('conduta')],
       ['a','Problemas avaliados (CIAP-2)',(window.ESFCiap?.capture(p)||[])
       .map(item=>item.code+' — '+(window.ESFCiap.description(item.code)||'')).filter(line=>!line.endsWith(' — '))],
@@ -243,6 +274,44 @@
     model.slots.a.append(panel);
     return true;
   }
+  function mountMode(p,model,nav){
+    const quick=p==='ger'||p==='ist';
+    const row=node('div','f soap-mode'),label=node('label','','Modalidade do atendimento');
+    const control=node('select','aps-new');
+    control.id=p+'-modalidade';label.htmlFor=control.id;
+    control.append(new Option('Consulta completa',''),new Option('Consulta de acompanhamento','acompanhamento'));
+    if(quick)control.append(new Option('Atendimento rápido','rapido'));
+    row.append(label,control);nav.before(row);
+    model.mode=control;
+    control.addEventListener('change',()=>window.FluxoAPS?.historico(p));
+    if(!quick)return;
+    const form=byId(p+'-aval'),guide=form?.querySelector('.clinical-guide');
+    if(!guide)return;
+    const extras=node('details','support-section');
+    extras.append(node('summary','','Anamnese complementar'));
+    guide.before(extras);
+    const alerts=guide.querySelector('.clinical-alerts');
+    if(alerts)extras.before(alerts);
+    extras.append(guide);
+    for(const key of p==='ger'?['motivo','hma','antecedentes','familiar','habitos','social','observacoes']:[]){
+      const field=byId(p+'-'+key)?.closest('.f');
+      if(field)extras.append(field);
+    }
+    model.extraInterview=extras;
+    extras.open=true;
+  }
+  function refreshMode(p){
+    const model=pages.get(p);
+    if(!model?.mode)return '';
+    const mode=model.mode.value;
+    if(model.modeShown!==mode&&model.extraInterview){
+      model.extraInterview.open=mode!=='rapido';
+      const active=model.page.querySelector('.soap-stage-button[aria-selected="true"]');
+      if(active)window.ESFConsultaGuiada?.placeForStage(p,active.id.split('-').at(-2));
+    }
+    model.modeShown=mode;
+    return mode;
+  }
   function mount(){
     for(const [id,p] of Object.entries(QUICK_PAGE_PREFIX)){
       const page=byId(id),legacy=page?.querySelector('.tabs');
@@ -286,6 +355,11 @@
       const list=node('div','soap-orientation-list'),store=node('input','aps-new');
       store.type='hidden';store.id=p+'-soap-orientacoes-realizadas';
       plan.append(title,list,store);
+      const altered=node('input','aps-new');
+      altered.type='hidden';altered.id=p+'-soap-editado';review.append(altered);model.altered=altered;
+      for(const id of Object.values(SOAP_IDS_MODULO[p]||{}))byId(id)?.addEventListener('input',e=>{
+        if(e.isTrusted)altered.value='1';
+      });
       model.list=list;model.store=store;model.protocol=node('div','soap-plan-protocol');
       slots.p.prepend(model.protocol,plan);
       store.addEventListener('input',()=>renderOrientations(p));
@@ -303,8 +377,9 @@
         buttons[steps[next]].click();buttons[steps[next]].focus();
       });
       moveClinicalContent(p,model);sync(page);
+      mountMode(p,model,nav);refreshMode(p);
     }
   }
-  window.SOAPEtapas={sync,reset,renderOrientations,recommendationHost,placeCIAP,syncRecord,active:p=>pages.has(p)};
+  window.SOAPEtapas={sync,reset,renderOrientations,recommendationHost,placeCIAP,syncRecord,refreshMode,textoFinal,confirmarRegeneracao,active:p=>pages.has(p)};
   document.addEventListener('DOMContentLoaded',mount);
 })();

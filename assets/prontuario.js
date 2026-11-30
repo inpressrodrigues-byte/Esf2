@@ -33,29 +33,67 @@
     const unit=byId('prontuario-unidade');unit.hidden=!p.unidade;unit.textContent=p.unidade||'';
     const box=section(root,'Identificação'),grid=element('div');grid.className='pac-detail-grid';box.append(grid);
     const field=(label,value)=>{const n=element('div');n.className='pac-detail-item';n.append(element('b',label),document.createTextNode(value||'Não informado'));grid.append(n);};
+    const idade=calcAgeDetail(p.nasc,dataHoraToledo().data);
     field('Nascimento',p.nasc&&formatarDataBR(p.nasc));field('Cartão SUS (CNS)',p.cns);field('CPF',formatarCPF(cpf));
+    if(idade)field('Idade',idade.y>0?idade.y+' anos':idade.totalM>0?idade.totalM+' meses':idade.totalDias+' dias');
+    if(p.id)field('Identificador interno',p.id);
+    if(p.nome_social)field('Nome social',p.nome_social);
     if(p.prontuario)field('Registro local',p.prontuario);
     if(p.telefone)field('Telefone',p.telefone);
     const extra=element('details');extra.append(element('summary','Mais dados do cadastro'));
     for(const [key,label,type] of PACIENTE_CAMPOS_EDICAO){
-      if(['nome','nasc','cns','cpf','telefone','prontuario'].includes(key)||!p[key])continue;
+      if(['nome','nome_social','nasc','cns','cpf','telefone','prontuario'].includes(key)||!p[key])continue;
       extra.append(element('p',label+' — '+(type==='date'?formatarDataBR(p[key]):p[key])));
     }
     if(extra.childElementCount>1)box.append(extra);
-    window.ESFEscopo?.mostrarVinculo(cpf,p,box);
+    if(!p.id)window.ESFEscopo?.mostrarVinculo(cpf,p,box);
   }
-  function consultations(root,rows,cpf,nasc,warning){
+  function clinicalOverview(root,rows,cpf,nasc,patientId){
+    const fields={
+      'Alergias':['alergia','alergias','alergia-medicamentos'],
+      'Medicamentos em uso':['med','medicamentos'],
+      'Condições registradas':['comorbidades','cron','diagnostico'],
+      'Encaminhamento':['encaminhamento','encam'],
+      'Retorno':['retorno','prox','proximo-retorno']
+    };
+    const first=new Map();
+    for(const row of rows){
+      const p=MODULOS_ATENDIMENTO[row.tipo]?.prefix;
+      if(!p)continue;
+      for(const [label,keys] of Object.entries(fields)){
+        if(first.has(label))continue;
+        const value=keys.map(key=>row.dados?.[p+'-'+key]).find(v=>typeof v==='string'&&v.trim());
+        if(value)first.set(label,{value,when:date(row.data)});
+      }
+    }
+    const reviewed=new Set();
+    for(const row of rows){
+      const p=MODULOS_ATENDIMENTO[row.tipo]?.prefix;
+      if(!p)continue;
+      for(const result of SeguimentoAPS.resultados(row.dados?.[p+'-resultados-vinculados'],cpf,nasc,patientId)){
+        reviewed.add(SeguimentoAPS.keyOf(result));
+      }
+    }
+    const count=[...SeguimentoAPS.pedidos(rows).keys()].filter(key=>!reviewed.has(key)).length;
+    if(!first.size&&!count)return;
+    const box=element('details');box.className='support-section';
+    box.append(element('summary','Resumo clínico'));
+    for(const [label,data] of first)box.append(element('p',label+' · '+data.value+' ('+data.when+')'));
+    if(count)box.append(element('p','Exames sem resultado vinculado · '+count));
+    root.querySelector('section').after(box);
+  }
+  function consultations(root,rows,cpf,nasc,warning,patientId){
     const visits=section(root,'Consultas'),exams=section(root,'Exames solicitados'),meds=section(root,'Medicações prescritas');
     if(warning)visits.append(element('p',warning));
     const valid=rows.filter(r=>MODULOS_ATENDIMENTO[r.tipo]&&r.dados);
     const orders=SeguimentoAPS.pedidos(valid),results=new Map(),vaccines=[];
     for(const r of valid){
       const p=MODULOS_ATENDIMENTO[r.tipo].prefix;
-      for(const result of SeguimentoAPS.resultados(r.dados[p+'-resultados-vinculados'],cpf,nasc)){
+      for(const result of SeguimentoAPS.resultados(r.dados[p+'-resultados-vinculados'],cpf,nasc,patientId)){
         const key=SeguimentoAPS.keyOf(result);if(!results.has(key))results.set(key,result);
       }
     }
-    const meus=new Set(carregarAtendimentos().filter(r=>r.cpf===cpf&&r.user_id===CURRENT_AUTH_USER_ID).map(r=>r.id));
+    const meus=new Set(carregarAtendimentos().filter(r=>((cpf&&r.cpf===cpf)||(patientId&&r.paciente_id===patientId))&&r.user_id===CURRENT_AUTH_USER_ID).map(r=>r.id));
     for(const r of rows){
       const details=element('details');details.className='pac-consulta';
       const author=r.profissional||'Profissional não registrado',when=join(date(r.data),author);
@@ -64,8 +102,21 @@
       info.append(element('strong',r.tipo||'Consulta'),element('small',author));
       summary.append(time,info,chevron);details.classList.add('chart-visit');
       details.append(summary,element('p',r.soap||'SOAP não registrado nesta consulta.'));
+      const refs=element('ul');
+      const sources=r.dados?.__referenciasProtocolo;
+      for(const item of Array.isArray(sources)?sources:[]){
+        if(typeof item?.url!=='string'||!item.url.startsWith('https://')||typeof item.titulo!=='string')continue;
+        const row=element('li'),link=element('a',item.titulo);
+        link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';
+        row.append(link,document.createTextNode([item.origem,item.versao].filter(Boolean).map(info=>' · '+info).join('')));
+        refs.append(row);
+      }
+      if(refs.childElementCount){
+        const disclosure=element('details');
+        disclosure.append(element('summary','Referências protocolares da consulta'),refs);details.append(disclosure);
+      }
       const tri=json(r.dados?.[MODULOS_ATENDIMENTO[r.tipo]?.prefix+'-triagem-agenda']);
-      if(tri?.cpf===cpf&&tri.medidas)details.append(element('p','Triagem · '+date(tri.em)+' — '+AgendaClinica.summary({triagem:tri.medidas})));
+      if(tri?.medidas&&(tri.paciente_id?tri.paciente_id===r.paciente_id:!!cpf&&tri.cpf===cpf))details.append(element('p','Triagem · '+date(tri.em)+' — '+AgendaClinica.summary({triagem:tri.medidas})));
       if(meus.has(r.id)&&MODULOS_ATENDIMENTO[r.tipo]&&Object.keys(r.dados||{}).length){
         const reopen=element('button','Reabrir minha consulta');reopen.type='button';reopen.className='btn btn-s';
         reopen.onclick=()=>{fecharPaciente();reabrirAtendimento(r.id);};details.append(reopen);
@@ -97,7 +148,7 @@
         if(v.vacina)vaccines.push({dia:v.data.split('/').reverse().join('-'),descricao:v.vacina,dose:v.dose,lote:v.lote,tipo:'Histórico transcrito na consulta',profissional:v.prof,unidade:v.unidade});
       }
     }
-    if(!rows.length)visits.append(element('p',warning?'Nenhuma consulta disponível neste aparelho.':'Nenhuma consulta vinculada a este CPF.'));
+    if(!rows.length)visits.append(element('p',warning?'Nenhuma consulta disponível neste aparelho.':'Nenhuma consulta vinculada a este prontuário.'));
     if(exams.childElementCount===1)exams.append(element('p','Nenhum pedido estruturado nas consultas exibidas.'));
     if(meds.childElementCount===1)meds.append(element('p','Nenhuma prescrição estruturada nas consultas exibidas. Prescrições em texto livre podem ser consultadas no SOAP.'));
     return vaccines;
@@ -143,10 +194,10 @@
     }
     root.querySelector('section').after(nav);
   }
-  async function abrir(cpf,selectedUnit){
+  async function abrir(cpf,selectedUnit,internalId=''){
     const scope=escopoDadosClinicos();
     if(!scope.permitido||!temPermissao('ver_historico'))return;
-    const cached=carregarPacientes()[cpf],unit=selectedUnit||cached?.unidade||scope.unidade;
+    const cached=cpf?carregarPacientes()[cpf]:null,unit=selectedUnit||cached?.unidade||scope.unidade;
     if(!scope.municipal&&unit!==scope.unidade)return;
     const root=element('div'),page=byId('pg-prontuario');
     if(!page.classList.contains('on')){
@@ -156,8 +207,9 @@
     byId('prontuario-voltar').textContent='← '+({equipe:'Voltar à agenda',pacientes:'Voltar aos pacientes','busca-ativa':'Voltar à busca ativa',territorio:'Voltar ao território'}[origin]||'Voltar');
     byId('prontuario-unidade').hidden=true;byId('prontuario-unidade').textContent='';page.querySelector('.chart-avatar').replaceChildren(icon('user'));
     byId('prontuario-acoes').open=false;
-    PACIENTE_MODAL_CPF=cpf;
-    const current=()=>root.isConnected&&PACIENTE_MODAL_CPF===cpf&&escopoDadosClinicos().chave===scope.chave&&temPermissao('ver_historico');
+    const key=internalId||cpf;
+    PACIENTE_MODAL_CPF=key;
+    const current=()=>root.isConnected&&PACIENTE_MODAL_CPF===key&&escopoDadosClinicos().chave===scope.chave&&temPermissao('ver_historico');
     byId('pac-modal-conteudo').replaceChildren(root);byId('pac-modal-titulo').textContent='Prontuário';
     const actions=(enabled)=>{for(const id of ['pac-editar-btn','pac-excluir-btn'])byId(id).disabled=!enabled;};
     actions(false);byId('prontuario-acoes').hidden=true;byId('pac-excluir-btn').hidden=!scope.municipal;
@@ -166,7 +218,16 @@
     const online=!!_sb&&!window.MODO_OFFLINE&&navigator.onLine;
     const message=element('p','Carregando prontuário…');message.setAttribute('role','status');root.append(message);
     let patient=cached;
-    if(online){
+    if(internalId){
+      try{
+        patient=await window.IdentidadePaciente?.buscar(internalId,unit);
+        if(!current())return;
+        cpf=patient?.cpf||'';
+      }catch{
+        if(current())message.textContent='Não foi possível consultar o cadastro interno.';
+        return;
+      }
+    }else if(online){
       try{
         let query=_sb.from('pacientes').select('cpf,unidade,dados').eq('cpf',cpf);
         if(unit)query=query.eq('unidade',unit);
@@ -180,25 +241,29 @@
       }catch{if(current())message.textContent='Não foi possível verificar o cadastro. Feche e abra o prontuário para tentar novamente.';return;}
     }
     if(!patient||(!scope.municipal&&patient.unidade!==scope.unidade)){message.textContent='Cadastro indisponível nesta UBS.';return;}
-    root.replaceChildren();identify(root,patient,cpf);actions(true);byId('prontuario-acoes').hidden=false;
-    registrarAuditoria('Prontuário consultado','CPF final '+String(cpf).slice(-4));
-    const local=carregarAtendimentos().filter(r=>r.cpf===cpf&&(r.unidade||null)===(patient.unidade||null));
+    const chartIdentity=internalId||patient.identidade_interna||'';
+    root.replaceChildren();identify(root,{...patient,id:chartIdentity},cpf);
+    actions(!internalId);byId('prontuario-acoes').hidden=!!internalId;
+    window.IdentidadePaciente?.acoes({...patient,id:chartIdentity,cpf},root);
+    registrarAuditoria('Prontuário consultado',cpf?'CPF final '+cpf.slice(-4):'Identificação interna');
+    const local=carregarAtendimentos().filter(r=>((cpf&&r.cpf===cpf)||(chartIdentity&&r.paciente_id===chartIdentity))&&(r.unidade||null)===(patient.unidade||null));
     let visits=local,doses=[],warning='Histórico local. Conecte-se para consultar a equipe.',doseError=true;
     if(online&&patient.unidade){
       root.append(message);message.textContent='Carregando consultas e vacinas da equipe…';
       const [v,d]=await Promise.allSettled([
-        pages(()=>_sb.from('atendimentos').select('id,id_local,tipo,tipo_atendimento,profissional,data,soap,soap_text,dados,dados_json').eq('unidade',patient.unidade).eq('paciente_cpf',cpf).order('data',{ascending:false})),
-        pages(()=>_sb.from('acoes_ubs').select('id,dia,descricao,tipo,dose,lote,fabricante,proxima').eq('unidade',patient.unidade).eq('cpf',cpf).in('tipo',['Dose aplicada','Dose transcrita']).order('dia',{ascending:false}))
+        consultarAtendimentos(cpf,patient.unidade,chartIdentity),
+        consultarDoses(cpf,patient.unidade,chartIdentity)
       ]);if(!current())return;message.remove();
       if(v.status==='fulfilled'){
-        const rows=new Map(v.value.map(r=>[r.id_local||r.id,{...r,id:r.id_local||r.id,tipo:r.tipo||r.tipo_atendimento,soap:r.soap||r.soap_text,dados:{...r.dados_json,...r.dados}}]));
+        const rows=new Map(v.value.map(r=>[r.id,r]));
         for(const r of local)if(r.synced===false)rows.set(r.id,r);
         visits=[...rows.values()];warning='';
       }else warning='Não foi possível carregar as consultas da equipe. Exibindo os registros deste aparelho.';
       if(d.status==='fulfilled'){doses=d.value;doseError=false;}
     }
     visits.sort((a,b)=>(Date.parse(b.data)||0)-(Date.parse(a.data)||0));
-    const transcribed=consultations(root,visits,cpf,patient.nasc,warning);
+    clinicalOverview(root,visits,cpf,patient.nasc,chartIdentity);
+    const transcribed=consultations(root,visits,cpf,patient.nasc,warning,chartIdentity);
     renderDoses(root,[...doses,...transcribed],doseError);shortcuts(root);
   }
   document.addEventListener('DOMContentLoaded',()=>{
@@ -213,5 +278,24 @@
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&byId('pg-prontuario')?.classList.contains('on')){e.preventDefault();fecharPaciente();}
   });
-  window.ProntuarioAPS={abrir,voltar,limpar};
+  async function consultarDoses(cpf,unidade,internalId){
+    const read=(column,value)=>pages(()=>_sb.from('acoes_ubs')
+      .select('id,dia,descricao,tipo,dose,lote,fabricante,proxima')
+      .eq('unidade',unidade).eq(column,value).in('tipo',['Dose aplicada','Dose transcrita']).order('dia',{ascending:false}));
+    const results=await Promise.all([cpf?read('cpf',cpf):[],internalId?read('paciente_id',internalId):[]]);
+    return results.flat();
+  }
+  async function consultarAtendimentos(cpf,unidade,internalId=''){
+    const read=(column,value)=>pages(()=>_sb.from('atendimentos')
+      .select('id,id_local,tipo,tipo_atendimento,profissional,data,soap,soap_text,dados,dados_json,paciente_cpf,paciente_id')
+      .eq('unidade',unidade).eq(column,value).order('data',{ascending:false}));
+    const results=await Promise.all([cpf?read('paciente_cpf',cpf):[],internalId?read('paciente_id',internalId):[]]);
+    const visits=new Map();
+    for(const r of results.flat()){
+      const id=r.id_local||r.id;
+      visits.set(id,{...r,cpf:r.paciente_cpf||'',unidade,id,tipo:r.tipo||r.tipo_atendimento,soap:r.soap||r.soap_text,dados:{...r.dados_json,...r.dados}});
+    }
+    return [...visits.values()];
+  }
+  window.ProntuarioAPS={abrir,abrirIdentidade:(id,unidade)=>abrir('',unidade,id),voltar,limpar,consultarAtendimentos};
 })();

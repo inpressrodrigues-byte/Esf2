@@ -179,6 +179,64 @@ test('UBS: gestão vincula e transfere; unidade anterior perde acesso; conta blo
  await db.query("update perfis set permissoes=permissoes||'{\"ver_admin\":true}' where user_id=$1",[ids.blocked]);
  await as('blocked',async()=>assert.equal((await db.query('select cpf from pacientes')).rows.length,0));
 });
+test('Identificação interna permite atendimento sem CPF e preserva o vínculo após complementação',async()=>{
+ const migration=fs.readFileSync(require('node:path').join(__dirname,'../supabase/migrations/202611290001_identificacao_sem_cpf.sql'),'utf8');
+ await db.exec(migration);
+ await db.query('update perfis set nome=$1 where user_id=$2',['Nome A',ids.a]);
+ const cns='700000000000004',cpf='52998224725';
+ const addAgenda="insert into agenda_ubs(unidade,paciente_id,profissional,motivo,estado) values($1,$2,'Nome A','Consulta fictícia','Aguardando atendimento') returning id,versao";
+ const addDose="insert into acoes_ubs(unidade,paciente_id,tipo,dia,descricao,dose,lote,fabricante) values($1,$2,'Dose aplicada','2026-01-02','Vacina fictícia','1','LT','FT') returning id";
+ let registration,appointment,vaccine,screen;
+ await as('colega',async()=>{
+   registration=(await db.query("insert into pacientes_sem_cpf(unidade,nome,nascimento,cns) values ($1,'Criança fictícia','2026-11-01',$2) returning id,cpf",[A,cns])).rows[0];
+   assert.equal(registration.cpf,null);
+   await assert.rejects(db.query("insert into pacientes_sem_cpf(unidade,nome,cns) values ($1,'Duplicado',$2)",[A,cns]),/unique/i);
+   await assert.rejects(db.query("insert into pacientes_sem_cpf(unidade,nome) values ($1,'Fora da UBS')",[B]),/row-level/i);
+   await db.query("insert into atendimentos(paciente_cpf,paciente_id,unidade,user_id,soap) values ('',$1,$2,$3,'SOAP fictício')",[registration.id,A,ids.colega]);
+   appointment=(await db.query(addAgenda,[A,registration.id])).rows[0];
+   vaccine=(await db.query(addDose,[A,registration.id])).rows[0];
+   await assert.rejects(db.query("insert into agenda_ubs(unidade,profissional,motivo,estado) values($1,'Nome A','Incompleto','Aguardando atendimento')",[A]),/uma_identidade|row-level/);
+   await assert.rejects(db.query("insert into acoes_ubs(unidade,paciente_id,tipo,dia,descricao,participantes) values($1,$2,'Atividade coletiva','2026-01-02','Grupo',2)",[A,registration.id]),/identificacao_e_tipo/);
+   await assert.rejects(db.query("insert into acoes_ubs(unidade,paciente_id,tipo,dia,descricao,dose) values($1,$2,'Dose aplicada','2026-01-02','Sem lote','1')",[A,registration.id]),/identificacao_e_tipo/);
+   await assert.rejects(db.query("select complementar_cpf_cadastro($1,'12345678900')",[registration.id]),/CPF inválido/);
+   await db.query("select complementar_cpf_cadastro($1,$2)",[registration.id,cpf]);
+   await db.query("select complementar_cpf_cadastro($1,$2)",[registration.id,cpf]);
+   const linked=(await db.query('select id,cpf from pacientes_sem_cpf where id=$1',[registration.id])).rows[0];
+   assert.deepEqual(linked,{id:registration.id,cpf});
+   assert.equal((await db.query('select dados from pacientes where cpf=$1',[cpf])).rows[0].dados.identidade_interna,registration.id);
+   await assert.rejects(db.query('update atendimentos set paciente_id=null where paciente_id=$1',[registration.id]),/vínculo de identificação/);
+ });
+ await as('a',async()=>{
+   assert.equal((await db.query('select soap from atendimentos where paciente_id=$1',[registration.id])).rows[0].soap,'SOAP fictício');
+   assert.equal((await db.query('select id from acoes_ubs where paciente_id=$1',[registration.id])).rows[0].id,vaccine.id);
+   assert.equal((await db.query('select cpf from agenda_ubs where id=$1',[appointment.id])).rows[0].cpf,null);
+   screen=(await db.query('select agenda_painel_configurar($1,false) as token',[A])).rows[0].token;
+   await db.query("select agenda_chamar($1,'Triagem','Triagem 1',$2,$3,'agenda')",[appointment.id,ids.a,appointment.versao]);
+   await db.query("update agenda_ubs set estado='Em escuta' where id=$1",[appointment.id]);
+   await assert.rejects(db.query("update agenda_ubs set triado_profissional='Nome informado pelo cliente' where id=$1",[appointment.id]),/permission denied/i);
+   const triagem=(await db.query("update agenda_ubs set estado='Triagem concluída',triagem=$2 where id=$1 returning triado_profissional,triado_por,triado_em",[appointment.id,JSON.stringify({obs:'Triagem fictícia'})])).rows[0];
+   assert.equal(triagem.triado_profissional,'Nome A');
+   assert.equal(triagem.triado_por,ids.a);
+   assert.ok(triagem.triado_em);
+   const inicio=(await db.query("update agenda_ubs set estado='Em atendimento' where id=$1 returning triado_profissional,triado_por,triado_em",[appointment.id])).rows[0];
+   assert.deepEqual(inicio,triagem);
+ });
+ await as('anon',async()=>{
+   const painel=(await db.query('select agenda_painel_ler($1) as painel',[screen])).rows[0].painel;
+   assert.ok(painel.historico.some(row=>row.paciente==='Criança fictícia'));
+   assert.ok(!JSON.stringify(painel).includes(registration.id));
+ });
+ await as('b',async()=>{
+   assert.equal((await db.query('select id from pacientes_sem_cpf where id=$1',[registration.id])).rows.length,0);
+   assert.equal((await db.query('select id from atendimentos where paciente_id=$1',[registration.id])).rows.length,0);
+   assert.equal((await db.query('select id from agenda_ubs where paciente_id=$1',[registration.id])).rows.length,0);
+   assert.equal((await db.query('select id from acoes_ubs where paciente_id=$1',[registration.id])).rows.length,0);
+   await assert.rejects(db.query(addAgenda,[B,registration.id]),/row-level/);
+   await assert.rejects(db.query(addDose,[B,registration.id]),/row-level/);
+   await assert.rejects(db.query("insert into atendimentos(paciente_cpf,paciente_id,unidade,user_id) values ('',$1,$2,$3)",[registration.id,B,ids.b]),/incompatível/);
+ });
+ await as('blocked',async()=>assert.equal((await db.query('select id from pacientes_sem_cpf')).rows.length,0));
+});
 test('Consultório particular mantém pacientes e agenda restritos ao local e à administração',async()=>{
  await db.exec("alter table unidades_saude_toledo add column codigo text,add column grupo text default 'Rede pública',add column fonte text; grant select on unidades_saude_toledo to authenticated;");
  await db.exec(fs.readFileSync(require('node:path').join(__dirname,'../supabase/migrations/202611170001_consultorios_particulares.sql'),'utf8'));

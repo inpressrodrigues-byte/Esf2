@@ -78,14 +78,37 @@ test('A orientação distingue pediculose, escabiose e a elegibilidade para esqu
  assert.equal(protocol.specificCare('Herpes labial','herpes labial',{...adult,gestante:'Sim'}),'');
  assert.match(protocol.urinary({pregnancyConflict:true,urgent:true}).priority,/prioritária/);
 });
-test('Exibe esquema obstétrico de ITU conforme IG e suprime doses quando há alarme',()=>{
+test('ITU obstétrica referencia a 5ª edição e o alarme retira o atalho de exames',()=>{
  const protocolo=require('../assets/protocolo-consulta.js');
  const caso={gestante:'Sim',adult:true,ig:20};
- assert.match(protocolo.urinary(caso).medication,/nitrofurantoína 100 mg/i);
- assert.doesNotMatch(protocolo.urinary({...caso,ig:37}).medication,/nitrofurantoína|amoxicilina/i);
- assert.match(protocolo.urinary({...caso,ig:37}).medication,/cefalexina 500 mg/i);
- assert.doesNotMatch(protocolo.urinary({...caso,ig:NaN}).medication,/\d+ mg/);
- assert.equal(protocolo.urinary({...caso,urgent:true}).medication,'');
+ assert.match(protocolo.urinary(caso).refs[0].url,/final_assinado\.pdf#page=94$/);
+ assert.equal(protocolo.urinary(caso).kit,'itu');
+ assert.equal(protocolo.urinary({...caso,urgent:true}).kit,null);
+ assert.equal(protocolo.urinary(caso).medication,undefined);
  assert.doesNotMatch(protocolo.medicacaoDemanda('Febre','febre',{child:true,idadeMeses:2}),/gota\/kg/);
  assert.match(protocolo.medicacaoDemanda('Febre','febre',{child:true,idadeMeses:24}),/gota\/kg/);
+});
+
+test('Leitura clínica distingue negação, histórico, terceiro, hipótese e confirmação',()=>{
+ const protocolo=require('../assets/protocolo-consulta.js');
+ const casos=[
+  ['Nega disúria.','negado',false],
+  ['Apresentou disúria há dois meses.','historico',false],
+  ['Parceiro apresentou disúria.','terceiro',false],
+  ['Paciente sem sintomas urinários.','negado',false],
+  ['Suspeita de infecção urinária.','hipotese',true],
+  ['Infecção urinária confirmada.','confirmado',true],
+  ['Disúria não investigada.','nao-avaliado',false],
+  ['Refere disúria há dois meses.','atual',true],
+  ['Apresentou disúria há dois meses, hoje sem sintomas.','historico',false]
+ ];
+ for(const [entrada,tipo,orientar] of casos){
+  assert.equal(protocolo.clinicalClauses(entrada)[0]?.status,tipo,entrada);
+  assert.equal(Boolean(protocolo.match(entrada).length),orientar,entrada);
+ }
+});
+
+test('Teste rápido inválido permanece distinto de reagente e de não reagente',()=>{
+ const {testResults}=require('../assets/protocolo-consulta.js');
+ assert.deepEqual(testResults('HIV TR1: inválido; Sífilis: não reagente; HBsAg: reagente'),{hiv1:'invalido',syphilis:'negativo',hb:'positivo'});
 });

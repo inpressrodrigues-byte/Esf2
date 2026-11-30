@@ -11,8 +11,45 @@ test('Gemini: preserva CIAP por problema e recusa remoção, troca ou adição d
   assert.match(JSON.parse(m.calls.find(c=>c.url.includes('generativelanguage')).options.body).systemInstruction.parts[0].text,/Não acrescente, exclua, altere códigos/);
  }
 });
-const request=(body,headers={})=>new Request('https://function.test',{method:'POST',headers:{Authorization:'Bearer synthetic',Origin:'https://esf2.vercel.app','Content-Type':'application/json',...headers},body:typeof body==='string'?body:JSON.stringify(body||{tipoAcao:'gerar_soap',tipoConsulta:'consulta_enfermagem',dadosConsulta:{soapLocal:'S: Informado. O: Não avaliado. A: Acompanhamento. P: Proposta de revisão.'}})});
-function mock(changes={}){const calls=[];return{calls,fetchImpl:async(url,options)=>{calls.push({url,options});let data=url.includes('/auth/v1/')?{id:'user-a'}:url.includes('/perfis?')?[{permissoes:{usar_ia_soap:true}}]:url.includes('/rpc/')?true:good;const route=url.includes('generativelanguage')?'gemini':url.includes('/auth/v1/')?'auth':url.includes('/perfis?')?'profile':'quota';if(changes[route])return changes[route](url,options);return new Response(JSON.stringify(data),{status:200});}};}
+const request=(body,headers={})=>new Request('https://function.test',{method:'POST',headers:{Authorization:'Bearer synthetic',Origin:'https://esf2.vercel.app','Content-Type':'application/json',...headers},body:typeof body==='string'?body:JSON.stringify(body||{tipoAcao:'gerar_soap',tipoConsulta:'consulta_enfermagem',dadosConsulta:{soapLocal:good.candidates[0].content.parts[0].text}})});
+function mock(changes={}){
+ const calls=[];
+ const defaults={auth:{id:'user-a'},profile:[{permissoes:{usar_ia_soap:true}}],access:[{ativo:true,blocked:false}],quota:true,gemini:good};
+ return{calls,fetchImpl:async(url,options)=>{
+  calls.push({url,options});
+  const route=url.includes('generativelanguage')?'gemini':url.includes('/auth/v1/')?'auth':url.includes('/perfis?')?'profile':url.includes('/profiles?')?'access':'quota';
+  return changes[route]?changes[route](url,options):new Response(JSON.stringify(defaults[route]),{status:200});
+ }};
+}
+test('Gemini: conta bloqueada, inativa ou sem perfil ativo não consome cota',async()=>{
+ for(const access of [[{ativo:true,blocked:true}],[{ativo:false,blocked:false}],[]]){
+  const m=mock({access:async()=>new Response(JSON.stringify(access))});
+  const r=await create({env,...m})(request());
+  assert.equal(r.status,403);assert.equal((await r.json()).codigo,'ACCOUNT_INACTIVE');
+  assert.equal(m.calls.length,3);
+ }
+});
+test('Gemini: formata o SOAP sem alterar constantes clínicas nem ação realizada',async()=>{
+ const soap='S: Nega alergias.\nO: PA 120/80; Hb 11,0 g/dL.\nA: Risco habitual.\nP: Avaliar retorno; dose registrada 5 mg, 0-1-1.';
+ const cases=[
+  [soap.replace('S: ','S — SUBJETIVO\n- '),200],
+  [soap.replace('120/80','140/90'),502],
+  [soap.replace('11,0','11,1'),502],
+  [soap.replace('Nega alergias.','Refere alergias.'),502],
+  [soap.replace('habitual','alto'),502],
+  [soap.replace('5 mg','5 g'),502],
+  [soap.replace('0-1-1','1-0-1'),502],
+  [soap.replace('Avaliar retorno','Retorno realizado'),502]
+ ];
+ for(const [text,status] of cases){
+  const fixture={candidates:[{finishReason:'STOP',content:{parts:[{text}]}}]};
+  const m=mock({gemini:async()=>new Response(JSON.stringify(fixture))});
+  const r=await create({env,...m})(request({tipoAcao:'gerar_soap',tipoConsulta:'IDENTIFICAÇÃO NÃO AUTORIZADA',dadosConsulta:{soapLocal:soap}}));
+  assert.equal(r.status,status,text);
+  if(status===502)assert.equal((await r.json()).codigo,'SOAP_CONTENT_CHANGED');
+  assert.doesNotMatch(m.calls.at(-1).options.body,/IDENTIFICAÇÃO NÃO AUTORIZADA/);
+ }
+});
 test('Gemini: CORS permitido e autenticação obrigatória antes do provedor',async()=>{const m=mock(),h=create({env,...m});assert.equal((await h(new Request('https://function.test',{method:'OPTIONS',headers:{Origin:'https://esf2.vercel.app'}}))).status,204);assert.equal((await h(request(undefined,{Authorization:''}))).status,401);assert.equal((await h(request(undefined,{Origin:'https://evil.test'}))).status,403);assert.equal(m.calls.length,0);});
 test('Gemini: usuário sem permissão não consome cota nem IA',async()=>{const m=mock({profile:async()=>new Response(JSON.stringify([{permissoes:{usar_ia_soap:false}}]))});assert.equal((await create({env,...m})(request())).status,403);assert.equal(m.calls.length,2);});
 test('Gemini: JSON inválido, texto ausente e corpo grande têm erros reais',async()=>{const m=mock(),h=create({env,...m});assert.equal((await h(request('{'))).status,400);assert.equal((await h(request({tipoAcao:'gerar_soap'}))).status,400);assert.equal((await h(request('x'.repeat(33000)))).status,413);assert.ok(!m.calls.some(x=>x.url.includes('generativelanguage')));});

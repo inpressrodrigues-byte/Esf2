@@ -25,7 +25,8 @@ module.exports=async page=>{
   assert.match(result.antes,/Alergia fictícia/);assert.match(result.antes,/K86/);assert.equal(JSON.parse(result.resolvido)[0].estado,'Resolvido');
   assert.equal(result.limpo,true);assert.equal(result.grupos,2);assert.equal(result.istNeg,0);
   await page.evaluate(()=>{
-    CURRENT_USER_PROFILE.nome='Profissional de teste';window.dadosTesteEquipe=[];let pending=null;
+    CURRENT_USER_PROFILE.nome='Profissional de teste';window.dadosTesteEquipe=[];window.dosesTesteEquipe=[];let pending=null;
+    window.pacienteInternoTeste={id:'00000000-0000-4000-8000-000000000021',unidade:CURRENT_USER_PROFILE.unidade,nome:'Recém-nascido fictício na agenda',nascimento:'2026-11-27',cpf:null};
     const slots=[1,2].map(i=>({id:'slot-'+i,inicio:new Date(Date.now()+i*3600000).toISOString(),profissional:'Enfermeiro fictício',agenda_ubs:[]}));
     window.callsFixture=[];window.panelFixtureKey=crypto.randomUUID();
     _sb={async rpc(name,args){
@@ -35,11 +36,18 @@ module.exports=async page=>{
       window.callsFixture=[{id:args.pedido,paciente:'Paciente fictício',profissional:args.responsavel==='agenda'?row.profissional:CURRENT_USER_PROFILE.nome,sala:args.destino,etapa:args.etapa,hora:new Date().toISOString()}];
       return {data:args.pedido};
     },from(table){
-      const api={gte(){return api;},lt(){return api;},select(){return api;},eq(){return api;},in(){return api;},lte(){return api;},or(){return api;},order(){return api;},
-        range(){return Promise.resolve({data:table==='agenda_ubs'?structuredClone(window.dadosTesteEquipe):table==='agenda_horarios'?slots:[],error:null});},
-        insert(data){pending={...data,versao:1,criado_em:new Date().toISOString()};return api;},
-        update(delta){pending={...window.dadosTesteEquipe[0],...delta,versao:window.dadosTesteEquipe[0].versao+1,...(delta.triagem?{triado_em:new Date().toISOString()}:{})};return api;},
-        maybeSingle(){window.dadosTesteEquipe=[pending];return Promise.resolve({data:{...pending},error:null});}};
+      const filters={};
+      const api={gte(){return api;},lt(){return api;},select(){return api;},eq(k,v){filters[k]=v;return api;},in(){return api;},lte(){return api;},or(){return api;},order(){return api;},
+        range(){const data=table==='agenda_ubs'?window.dadosTesteEquipe:table==='agenda_horarios'?slots:table==='acoes_ubs'?window.dosesTesteEquipe:[];
+          return Promise.resolve({data:structuredClone(data.filter(row=>Object.entries(filters).every(([k,v])=>row[k]===undefined||row[k]===v))),error:null});},
+        insert(data){pending={...data,versao:1,criado_em:new Date().toISOString()};
+          if(data.paciente_id===window.pacienteInternoTeste.id)pending.identidade={...window.pacienteInternoTeste};
+          return api;},
+        update(delta){pending={...window.dadosTesteEquipe[0],...delta,versao:window.dadosTesteEquipe[0].versao+1,...(delta.triagem?{triado_em:new Date().toISOString(),triado_profissional:'Profissional fictício da triagem'}:{})};return api;},
+        maybeSingle(){
+          if(table==='pacientes_sem_cpf')return Promise.resolve({data:window.pacienteInternoTeste,error:null});
+          if(table==='acoes_ubs'){window.dosesTesteEquipe.push(pending);return Promise.resolve({data:{...pending},error:null});}
+          window.dadosTesteEquipe=[pending];return Promise.resolve({data:{...pending},error:null});}};
       return api;}};
     go('equipe');
   });
@@ -106,12 +114,30 @@ module.exports=async page=>{
   assert.ok(await monitor.evaluate(()=>ditos.includes('Chamando Paciente fictício. Favor comparecer ao consultório 3, com a enfermeira Profissional de teste.')));
   await root.getByRole('button',{name:'Iniciar atendimento'}).click();
   await page.getByRole('button',{name:'Chamar paciente',exact:true}).click();
-  await page.locator('#ger-triagem-resumo').getByLabel('Sala ou consultório').fill('Consultório 4');
-  await page.locator('#ger-triagem-resumo').getByRole('button',{name:'Enviar chamada'}).click();
+  await page.locator('#ger-triagem-chamador').getByLabel('Sala ou consultório').fill('Consultório 4');
+  await page.locator('#ger-triagem-chamador').getByRole('button',{name:'Enviar chamada'}).click();
   await monitor.getByText('Consultório 4',{exact:true}).waitFor();await tv.close();
+  await page.getByRole('tab',{name:'Objetivo',exact:true}).click();
   await page.locator('#pg-consulta-geral.on #ger-triagem-resumo').waitFor();
   assert.match(await page.locator('#ger-triagem-resumo').textContent(),/120 mmHg.*80 mmHg/);
   assert.equal(await page.locator('#ger-cpf').inputValue(),'000.000.000-23');
+  const proveniencia=await page.evaluate(()=>{
+    document.getElementById('ger-pa').value='148/92';
+    document.getElementById('ger-complaints').value='Outros';
+    document.getElementById('ger-queixa').value='Retorno para conferência da pressão.';
+    document.getElementById('ger-conduta').value='Aferida a pressão em consulta. Pactuado acompanhamento.';
+    document.getElementById('ger-retorno').value='Agendar retorno de enfermagem.';
+    const desfecho=document.getElementById('ger-desfecho');
+    desfecho.value=[...desfecho.options].find(opcao=>opcao.value).value;
+    quickGerarSoap();
+    return {o:val('ger-o'),exportado:textoSoapAtual(false)};
+  });
+  assert.match(proveniencia.o,/Profissional fictício da triagem.*120 mmHg.*80 mmHg/);
+  assert.match(proveniencia.exportado,/Medidas do acolhimento da UBS/);
+  assert.match(proveniencia.exportado,/Medidas diferentes registradas na consulta: PA 148\/92 mmHg/);
+  assert.doesNotMatch(proveniencia.exportado,/\[Acolhimento da UBS\]/);
+  console.log('PASS SOAP mantém a pressão original da triagem, autoria, unidades e nova medida');
+
   await page.evaluate(()=>SolicitacoesAPS.show('ger','exam'));
   const exam=page.locator('#ger-area-exam');await exam.getByRole('searchbox').fill('hemograma');
   await exam.locator('.order-results button').first().click();
@@ -125,6 +151,39 @@ module.exports=async page=>{
   await root.getByLabel('Exibir').selectOption('Vacinação');await root.getByText('Registrar dose',{exact:true}).click();
   assert.equal(await root.getByLabel('Lote').evaluate(n=>n.required),true);
   await root.getByLabel('Origem').selectOption('Dose transcrita');assert.equal(await root.getByLabel('Lote').evaluate(n=>n.required),false);
+  await page.evaluate(()=>ProntuarioAPS.abrirIdentidade(pacienteInternoTeste.id,pacienteInternoTeste.unidade));
+  const prontuario=page.locator('#pg-prontuario');
+  await prontuario.getByRole('button',{name:'Agendar consulta',exact:true}).click();
+  const id=await page.evaluate(()=>pacienteInternoTeste.id);
+  assert.equal(await root.getByLabel('Identificador interno do paciente').inputValue(),id);
+  assert.equal(await root.getByLabel('Entrada',{exact:true}).inputValue(),'Agendado');
+  await root.getByLabel('Entrada',{exact:true}).selectOption('Aguardando atendimento');
+  await root.getByLabel('Motivo ou questão para a equipe').fill('Puericultura fictícia sem CPF');
+  await root.getByRole('button',{name:'Salvar',exact:true}).click();
+  await root.getByRole('button',{name:'Recém-nascido fictício na agenda',exact:true}).click();
+  await prontuario.getByRole('button',{name:'Registrar vacina',exact:true}).click();
+  assert.equal(await root.getByLabel('Identificador interno do paciente').inputValue(),id);
+  await root.getByLabel('Origem').selectOption('Dose transcrita');
+  await root.getByLabel('Vacina',{exact:true}).fill('Vacina fictícia registrada');
+  await root.getByLabel('Dose',{exact:true}).fill('1');
+  await root.getByRole('button',{name:'Salvar',exact:true}).click();
+  await root.getByText(/Vacina fictícia registrada.*Recém-nascido fictício/).waitFor();
+  await page.evaluate(()=>ProntuarioAPS.abrirIdentidade(pacienteInternoTeste.id,pacienteInternoTeste.unidade));
+  await prontuario.getByText(/Vacina fictícia registrada/).waitFor();
+  const savedIdentity=await page.evaluate(()=>[dadosTesteEquipe[0].cpf,dadosTesteEquipe[0].paciente_id,dosesTesteEquipe[0].cpf,dosesTesteEquipe[0].paciente_id]);
+  assert.deepEqual(savedIdentity,[null,id,null,id]);
+  const currentVisit=await page.evaluate(()=>{
+    const row={...dadosTesteEquipe[0],estado:'Em atendimento',triagem:{obs:'Triagem da criança fictícia'},triado_em:new Date().toISOString()};
+    AgendaClinica.encounter(row,'Puericultura');
+    document.getElementById('pu-pulm').value='Avaliação fictícia em andamento';
+    document.getElementById('pu-pulm').dispatchEvent(new Event('input',{bubbles:true}));
+    ESFUsability.saveDraft(document.getElementById('pg-puericultura'));
+    AgendaClinica.encounter(row,'Puericultura');
+    return {identidade:IdentidadePaciente.contexto('pu')?.id,triagem:document.getElementById('pu-triagem-resumo').textContent,retomada:val('pu-pulm')};
+  });
+  assert.deepEqual(currentVisit,{identidade:id,triagem:currentVisit.triagem,retomada:'Avaliação fictícia em andamento'});
+  assert.match(currentVisit.triagem,/Triagem da criança fictícia/);
+  console.log('PASS Prontuário agenda e registra dose por UUID, recupera a vacina e retoma a triagem sem CPF');
   await page.evaluate(()=>{_sb=null;go('inicio');});
   assert.equal(await root.textContent(),'');console.log('PASS Problemas longitudinais, separação de paciente, família, teste negativo e fluxo de agenda/fila');
 };

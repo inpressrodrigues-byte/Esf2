@@ -45,6 +45,7 @@
       }catch(e){if(details.isConnected&&escopoDadosClinicos().chave===scope)feedback.textContent=callError(e);}
       finally{submit.disabled=false;}
     };
+    return details;
   }
   function panel(root,unit,current){
     const action=el('details');action.className='panel-tools';action.append(el('summary','Painel da sala de espera'));

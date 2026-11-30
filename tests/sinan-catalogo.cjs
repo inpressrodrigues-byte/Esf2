@@ -63,4 +63,24 @@ module.exports = async function conferirCatalogo(page, modelos) {
     for(const extra of marcas.slice(originais))assert.ok(extra.length>=3,id+' continuação vazia');
     console.log('PASS SINAN '+id+' ('+folhas.length+' páginas)');
   }
+  const troca=await page.evaluate(async()=>{
+    const obter=sinanObterModeloEspecifico,aviso=showToast,objectURL=URL.createObjectURL;
+    let terminou,started;
+    const espera=new Promise(resolve=>{terminou=resolve;});
+    const iniciado=new Promise(resolve=>{started=resolve;});
+    const textos=[];let descargas=0;
+    sinanObterModeloEspecifico=async ficha=>{started();await espera;return obter(ficha);};
+    showToast=texto=>textos.push(texto);
+    URL.createObjectURL=(...args)=>{descargas++;return objectURL.apply(URL,args);};
+    try{
+      const exportar=gerarFichaSinanEspecifica();
+      await iniciado;
+      sinanSet('sinan-nome','Outro paciente fictício durante a preparação');
+      terminou();await exportar;
+      return {descargas,textos};
+    }finally{sinanObterModeloEspecifico=obter;showToast=aviso;URL.createObjectURL=objectURL;}
+  });
+  assert.equal(troca.descargas,0);
+  assert.match(troca.textos.join(' '),/ficha SINAN mudou/);
+  console.log('PASS PDF SINAN cancela a exportação se o paciente mudar durante a preparação');
 };

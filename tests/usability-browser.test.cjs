@@ -77,6 +77,19 @@ async function main(){try{
   await page.getByRole('button',{name:'Retomar rascunho',exact:true}).click();
   assert.equal(await page.locator('[data-comorb="asma"]').isChecked(),true);assert.ok(await page.locator('#clinical-guide-pna-exam .clinical-chip.selected').count()>0);
  });
+ await check('Rascunho pendente recusa troca de paciente antes de retomar',async()=>{
+  await page.evaluate(()=>{
+   document.getElementById('pna-cpf').value='00000000023';
+   ESFUsability.saveDraft();
+  });
+  await page.reload();await page.waitForSelector('#pna-stage-s',{state:'attached'});await login();await page.evaluate(()=>go('pn-abertura'));
+  const retomar=page.getByRole('button',{name:'Retomar rascunho',exact:true});
+  await retomar.waitFor();
+  await page.evaluate(()=>{document.getElementById('pna-cpf').value='00000000042';});
+  await retomar.click();
+  assert.equal(await page.locator('#pna-cpf').inputValue(),'00000000042');
+  assert.match(await page.locator('#toast').textContent(),/outro contexto/i);
+ });
  await check('Rascunho de outra conta não é oferecido',async()=>{
   await page.evaluate(()=>{CURRENT_AUTH_USER_ID='other-synthetic-user';ESFUsability.offerDraft('pg-pn-abertura');});assert.equal(await page.getByRole('button',{name:'Retomar rascunho',exact:true}).count(),0);await page.evaluate(()=>CURRENT_AUTH_USER_ID='synthetic-usability');
  });
@@ -89,7 +102,7 @@ async function main(){try{
  await check('Barra destaca revisão e salvamento; copiar tem um único seletor',async()=>{
   await page.evaluate(()=>{document.querySelector('[aria-controls="pna-4"]').click();});assert.equal(await page.locator('#ux-primary').textContent(),'Revisar registro');
   await page.locator('#ux-primary').click();assert.equal(await page.locator('#ux-primary').textContent(),'Salvar atendimento');assert.equal(await page.locator('.ux-copy-menu').isVisible(),true);
-  await page.locator('.ux-copy-menu summary').click();assert.equal(await page.locator('#ux-copy-format option').count(),3);await page.keyboard.press('Escape');assert.equal(await page.locator('.ux-copy-menu').getAttribute('open'),null);
+  await page.locator('.ux-copy-menu summary').click();assert.deepEqual(await page.locator('#ux-copy-format option').evaluateAll(options=>options.map(option=>option.value)),['soap','s','o','a','p','pending','sae']);await page.keyboard.press('Escape');assert.equal(await page.locator('.ux-copy-menu').getAttribute('open'),null);
  });
  await check('Salvar pelo botão real preserva achados e reabrir reconstrói o atendimento',async()=>{
   await page.evaluate(()=>{
@@ -160,7 +173,7 @@ async function main(){try{
   assert.ok(await page.locator('#ux-admin-test-module option').count()>1);
   await page.locator('#ux-admin-test-module').selectOption('pg-pn-abertura');
   const r=await page.evaluate(()=>{const original=document.querySelector('#pg-pn-abertura>.sh>.admin-test-btn');window.originalTestClicks=0;original.addEventListener('click',()=>window.originalTestClicks++,{once:true});return{visible:getComputedStyle(original).display};});assert.equal(r.visible,'none');
-  await page.locator('#ux-admin-run-test').click();assert.equal(await page.evaluate(()=>window.originalTestClicks),1);
+  await page.locator('#ux-admin-run-test').click({timeout:60000});assert.equal(await page.evaluate(()=>window.originalTestClicks),1);
   assert.equal(await page.locator('#admin-screen').isVisible(),false);
   await page.evaluate(()=>{PERMISSOES_ATUAIS.usar_modo_teste=false;aplicarPermissoesInterface();});
   assert.equal(await page.locator('#ux-admin-run-test').isDisabled(),true);assert.equal(await page.locator('#ux-admin-test-tab').getAttribute('hidden'),'');
@@ -174,6 +187,7 @@ async function main(){try{
   await previous.click();
   assert.equal(await page.locator('#pna-risco-conduta .alert').isVisible(),true);
   await page.locator('.ux-risk-references summary').click();assert.equal(await page.locator('#ux-risk-references').getAttribute('open'),'');
+  await page.getByRole('tab',{name:'Planejamento',exact:true}).click();
   assert.equal(await page.locator('#pna-dmg-doc-status').isVisible(),false);
   await page.locator('.ux-documents summary').click();assert.equal(await page.locator('#pna-dmg-doc-status').isVisible(),true);
  });

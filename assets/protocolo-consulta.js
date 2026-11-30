@@ -86,10 +86,29 @@
     'Sofrimento mental':['Acolher em ambiente seguro, estratificar risco e mobilizar rede de apoio. Ideação suicida com risco imediato, autoagressão ou desorganização grave exigem avaliação imediata da equipe.','Avaliar estado mental, risco atual, plano e suporte disponível.']
   };
   const rules=entries.map(([title,page,carePage,terms,care,kit])=>({title,page,carePage,rx:new RegExp('\\b(?:'+terms+')\\b'),care,kit,treatment:management[title]?.[0],assessment:management[title]?.[1]}));
+  function clinicalClauses(text){
+    const parts=norm(text).replace(/\b(?:nao (?:gestante|gravida)|sem gestacao)\b/g,'perfil obstetrico negativo')
+      .split(/[.;!?\n|]+|\s+(?:mas|porem)\s+|(?:,\s*|\s+e\s+)(?=(?:refere|apresenta|com|hoje|agora|atualmente|nesta consulta)\b)/);
+    return parts.map(part=>{
+      const clause=part.trim();
+      if(/\b(?:parceir[oa]|companheir[oa]|familiar|mae|pai|irma[oa]|filh[oa])\s+(?:com|teve|tem|refere|relata|apresenta|apresentou|diagnosticad[oa])\b/.test(clause))
+        return {status:'terceiro',text:clause};
+      if(/\b(?:historico\s+d[ea]|antecedent(?:e|es)\s+d[ea]|previamente|episodio (?:anterior|previo)|ja (?:teve|apresentou|tratou)|resolvid[ao]s?|apresentou|ocorreu)\b/.test(clause)
+        && !/\b(?:hoje|agora|ainda|persiste|esta com|atualmente|nesta consulta|neste momento|em curso)\b/.test(clause))
+        return {status:'historico',text:clause};
+      if(/\b(?:descartad[ao]s?|negad[ao]s?|ausentes?)\b/.test(clause))return {status:'negado',text:clause};
+      if(/\b(?:nao investigad[ao]|nao avaliad[ao]|nao sabe|sem informacao)\b/.test(clause))return {status:'nao-avaliado',text:clause};
+      const positivePart=clause.split(/\b(?:nega|negou|sem|nao|ausencia de|historico de|antecedente de)\b/)[0].trim();
+      if(positivePart!==clause&&!/\b(?:disuria|corrimento|sangramento|dor|febre|nausea|vomito|dispneia|cefaleia|itu|ferida|sintomas?)\b/.test(positivePart))
+        return {status:'negado',text:clause};
+      if(/\b(?:suspeita|hipotese|possivel|provavel|duvida|a esclarecer|a confirmar)\b/.test(positivePart))
+        return {status:'hipotese',text:positivePart};
+      if(/\b(?:confirmad[ao]|diagnosticad[ao])\b/.test(positivePart))return {status:'confirmado',text:positivePart};
+      return {status:'atual',text:positivePart};
+    }).filter(part=>part.text);
+  }
   function positive(text){
-    return norm(text).replace(/\b(?:nao (?:gestante|gravida)|sem gestacao)\b/g,'perfil obstetrico negativo').split(/[.;!?\n|]+|\s+(?:mas|porem)\s+|(?:,\s*|\s+e\s+)(?=(?:refere|apresenta|com)\b)/)
-      .filter(part=>!(/\b(?:descartad[ao]s?|negad[ao]s?|ausentes?|resolvid[ao]s?)\b/.test(part)))
-      .map(part=>part.split(/\b(?:nega|negou|sem|nao|ausencia de|historico de|antecedente de|mae com|pai com)\b/)[0]).filter(Boolean);
+    return clinicalClauses(text).filter(part=>['atual','confirmado','hipotese'].includes(part.status)).map(part=>part.text);
   }
   function match(text){const parts=positive(text);return rules.filter(rule=>parts.some(part=>rule.rx.test(part)));}
   const testMarkers=Object.entries({
@@ -98,7 +117,7 @@
     hb:'hbsag|hepatite b|hepb',
     hc:'anti[- ]?hcv|hepatite c|hepc',
     syphilis:'sifilis|sif|vdrl|duo-sif'
-  }).map(([id,marker])=>[id,new RegExp('\\b(?:'+marker+')(?:-res)?\\s*[:=-]?\\s*(nao reagente|reagente|positivo)\\b')]);
+  }).map(([id,marker])=>[id,new RegExp('\\b(?:'+marker+')(?:-res)?\\s*[:=-]?\\s*(nao reagente|reagente|positivo|invalido)\\b')]);
   function testResults(text){
     const result={};
     for(const clause of norm(text).split(/[|;,\n.!?]+|\s+e\s+/)){
@@ -106,7 +125,7 @@
       for(const [id,pattern] of testMarkers){
         const match=clause.match(pattern);
         if(!match)continue;
-        const value=match[1]==='nao reagente'?'negativo':'positivo';
+        const value={'nao reagente':'negativo',reagente:'positivo',positivo:'positivo',invalido:'invalido'}[match[1]];
         result[id]=result[id]&&result[id]!==value?'divergente':value;
       }
     }
@@ -159,11 +178,11 @@
     if(c.pregnancyConflict)return {...base,kit:null,priority:c.urgent?'Avaliação médica prioritária por sinal de alarme.':'',care:'Conferir gestação. A avaliação registra “Não” e também a condição “Gestante”. Corrija a informação para consultar o fluxo aplicável.'};
     if(c.child&&c.urgent)return {...base,priority:'Avaliação médica prioritária por sinal de alarme em paciente pediátrico.',exams:'Avaliar coleta de urina conforme o fluxo pediátrico; se gestante, EAS e urocultura com antibiograma.',care:'Priorizar avaliação médica e selecionar o tratamento conforme idade e quadro clínico.'};
     if(c.gestante==='Sim'){
-      return {...base,title:'Queixa urinária na gestação',priority:c.urgent?'Avaliação médica prioritária por sinal de alarme.':'Atendimento prioritário na gestação. Investigar infecção alta.',
-        exams:'EAS e urocultura com antibiograma. Colher a cultura antes do antibiótico quando possível, sem atrasar o atendimento.',
-        care:c.urgent?'Febre, dor lombar ou comprometimento sistêmico exigem avaliação médica. Priorizar encaminhamento e tratamento.':'Disúria ou hematúria na gestação requer avaliação médica, mesmo sem febre. Para ITU confirmada, o quadro de pré-natal orienta selecionar o tratamento pela urocultura e antibiograma, considerando alergias, função renal e idade gestacional.',
-        medication:c.urgent||c.child?'':!Number.isFinite(c.ig)?'Confirmar a idade gestacional para consultar as opções do quadro obstétrico.':c.lactante==='Sim'||c.ig>=36?'Para ITU confirmada e sensível: cefalexina 500 mg por via oral a cada 6 horas por 7 dias. Após 36 semanas, o quadro restringe a escolha à cefalexina.':'Na ITU confirmada e conforme sensibilidade: 1ª opção, nitrofurantoína 100 mg a cada 6 horas por 7 dias. 2ª, cefalexina 500 mg a cada 6 horas por 7 dias. 3ª, amoxicilina/clavulanato 500/125 mg a cada 8 horas por 7 dias, com as refeições. Encaminhar para avaliação médica se houver resistência às opções do quadro.',
-        refs:[{title:'Pré-natal de Toledo · quadro 4, p. 24',url:'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2022-08/protocolo_pre-natal_alteracao_2021_versao_final-2_pdf.pdf#page=24'},source,...base.refs]};
+      return {...base,title:'Queixa urinária na gestação',kit:c.urgent?null:'itu',
+        priority:c.urgent?'Avaliação médica prioritária por sinal de alarme.':'Atendimento prioritário na gestação. Investigar infecção alta.',
+        exams:c.urgent?'A coleta de exames não deve atrasar a assistência.':'EAS e urocultura com antibiograma. Colher a cultura antes do antibiótico quando possível.',
+        care:'Conferir o fluxo de ITU da 5ª edição e definir a conduta após avaliação clínica.',
+        refs:[{title:'Pré-natal de Toledo · 5ª edição, p. 30 e Fluxograma 9',url:'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2026-11/protocolo_pre_natal_final_assinado.pdf#page=94'}]};
     }
     if(c.child)return {...base,priority:'Avaliar idade, estado geral, febre e sinais sistêmicos. Criança em idade escolar consta entre os critérios de prioridade.',
       exams:'A investigação depende da idade e do quadro. Avaliar coleta de urina conforme o fluxo pediátrico.',care:'Encaminhar para avaliação pediátrica conforme gravidade. A tabela de antibióticos para disúria se refere a adultos.'};
@@ -172,5 +191,5 @@
     return {...base,treatment:c.scope==='mulher'&&c.adult&&!c.male&&c.gestante==='Não'&&c.lactante!=='Sim'&&c.ituSimples==='Sim'&&c.ituCultura==='Não'&&c.alerta==='Não'?'Na cistite simples confirmada, o quadro de disúria lista nitrofurantoína 100 mg VO a cada 6 horas por 7 dias. Verificar alergia, função renal e lactação antes de prescrever.':'',exams:'Avaliar EAS. A exceção é a mulher jovem não grávida com cistite típica e sem risco de resistência. Cultura em homens, recorrência, complicação ou risco de resistência. Em falha ou retorno rápido, cultura com antibiograma.',
       care:c.male?'Avaliar infecção complicada e encaminhar para definição terapêutica.':c.scope==='mulher'&&c.adult?'Na cistite simples de mulher adulta não gestante, confirmar critérios, alergias, lactação e contraindicações. O fluxo descreve nitrofurantoína ou sulfametoxazol + trimetoprima conforme avaliação e protocolo institucional. Encaminhar se houver piora ou persistência.':'Confirmar faixa etária, perfil e ausência de complicação. O esquema de cistite simples depende dessa avaliação.',refs:[...base.refs,source]};
   }
-  return {rules,match,positive,norm,testResults,specificCare,medicacaoDemanda,paginaMedicacao,urinary,demanda,mulher};
+  return {rules,match,positive,clinicalClauses,norm,testResults,specificCare,medicacaoDemanda,paginaMedicacao,urinary,demanda,mulher};
 });

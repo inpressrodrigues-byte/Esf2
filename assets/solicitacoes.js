@@ -88,17 +88,24 @@
         const confirmed=el('p');confirmed.id=p+'-rx-protocolo';confirmed.style.whiteSpace='pre-wrap';confirmed.hidden=true;areas.rx.prepend(confirmed);
         input.placeholder='Prescrição registrada nesta consulta';
         search(p,areas.rx,true,input);
-        areas.rx.append(button('Imprimir prescrição',()=>{
+        areas.rx.append(button('Imprimir prescrição',async()=>{
           if(p==='smu'&&!ESFSaudeMulher.validate()||['pna','pnc'].includes(p)&&!ESFCorrimentoPN.validate(p,false))return;
           const text=[...prescriptions(p),input.value.trim()].filter(Boolean).join('\n\n');
           if(!text||!byId(cfg.nome)?.value.trim()||!temPermissao('gerar_documentos'))return showToast('Confira paciente, prescrição e permissão para imprimir.');
           const w=window.open('','_blank');if(!w)return showToast('Permita a abertura da impressão.');w.opener=null;
           const d=w.document;d.title='Prescrição';d.documentElement.lang='pt-BR';
-          const h=d.createElement('h1');h.textContent='Prescrição';d.body.append(h);
+          d.head.append(Object.assign(d.createElement('style'),{
+            textContent:'@page{size:A4;margin:14mm}body{font:14px/1.5 Arial;margin:32px;color:#172c22;overflow-wrap:anywhere}img{display:block;width:240px;max-width:100%;height:auto}h1{font-size:22px}@media print{body{margin:0}}'
+          }));
+          const logo=d.createElement('img');
+          logo.width=482;logo.height=101;logo.alt='Prefeitura de Toledo e Secretaria da Saúde';
+          const h=d.createElement('h1');h.textContent='Prescrição';d.body.append(logo,h);
           const prof=CURRENT_USER_PROFILE||{};
-          for(const line of [prof.unidade,byId(cfg.nome).value,'Nascimento: '+(byId(p+'-nasc')?.value||'Não informado'),text,new Date().toLocaleDateString('pt-BR'),[prof.nome,prof.cargo,prof.conselho].filter(Boolean).join(' · '),'Assinatura do profissional']){
+          for(const line of [prof.unidade,byId(cfg.nome).value,'Nascimento: '+(formatarDataBR(byId(p+'-nasc')?.value)||'Não informado'),text,new Date().toLocaleDateString('pt-BR'),[prof.nome,prof.cargo,prof.conselho].filter(Boolean).join(' · '),'Assinatura do profissional']){
             const text=d.createElement('p');text.style.whiteSpace='pre-wrap';text.textContent=line;d.body.append(text);}
-          w.focus();w.print();
+          try{logo.src=await carregarMarcaMunicipalLaudo();await logo.decode();}
+          catch{logo.replaceWith('Prefeitura de Toledo · Secretaria da Saúde');}
+          if(!w.closed){w.focus();w.print();}
         }));
       }
       search(p,areas.exam,false);views.set(p,{page,pane,areas,buttons});

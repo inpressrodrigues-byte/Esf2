@@ -19,6 +19,20 @@ async function main(){try{
  });
  const check=async(name,fn)=>{await fn();results.push({name,passed:true});console.log('PASS '+name);};
  const mock=async(data,status=200,delay=0)=>page.evaluate(({data,status,delay})=>{window.sent=[];window.fetch=async(url,options)=>{sent.push({url,headers:options.headers,body:JSON.parse(options.body)});if(delay)await new Promise(resolve=>setTimeout(resolve,delay));return new Response(JSON.stringify(data),{status});};},{data,status,delay});
+ await check('Configuração antiga perde chave e URL, e o cliente usa somente a função fixa',async()=>{
+  await mock(success);
+  const state=await page.evaluate(async()=>{
+   localStorage.setItem(AI_SOAP_CONFIG_KEY,JSON.stringify({enabled:false,apiKey:'apenas-ficticia',endpoint:'https://provedor.invalid',extra:'preferência fictícia'}));
+   const config=lerConfigAISoap();
+   const stored=JSON.parse(localStorage.getItem(AI_SOAP_CONFIG_KEY));
+   let rejected=false;
+   try{await chamarIASoap({endpoint:'https://provedor.invalid'},{tipoAcao:'testar_conexao'});}catch{rejected=true;}
+   localStorage.removeItem(AI_SOAP_CONFIG_KEY);preencherAdminAISoap();
+   return {enabled:config.enabled,endpoint:config.endpoint,stored,rejected,calls:sent.length,field:!!document.querySelector('#admin-sec-ia-soap input[type=password]')};
+  });
+  assert.equal(state.enabled,false);assert.match(state.endpoint,/\/functions\/v1\/clever-processor$/);
+  assert.deepEqual(state.stored,{enabled:false});assert.equal(state.rejected,true);assert.equal(state.calls,0);assert.equal(state.field,false);
+ });
  await check('Botão real envia sessão e exemplo fictício; mostra resposta Gemini',async()=>{
   await mock(success);await page.getByRole('button',{name:'Testar conexão',exact:true}).click();await page.waitForFunction(()=>document.getElementById('ai-soap-status').textContent.includes('Teste de geração concluído'));
   const r=await page.evaluate(()=>({sent:sent[0],status:document.getElementById('ai-soap-status').textContent}));assert.equal(r.sent.headers.Authorization,'Bearer synthetic-token');assert.ok(r.sent.headers.apikey);assert.equal(r.sent.body.tipoAcao,'testar_conexao');assert.match(r.sent.body.dadosConsulta.soapLocal,/fictício/);assert.match(r.status,/gemini-2.5-flash/);
@@ -50,7 +64,7 @@ async function main(){try{
  await check('Sessão ausente, offline ou de outro usuário não envia requisição',async()=>{
   await mock(success);const errors=await page.evaluate(async()=>{const cfg={endpoint:AI_SOAP_ENDPOINT_PADRAO},out=[];for(const setup of [()=>{window.MODO_OFFLINE=true;},()=>{window.MODO_OFFLINE=false;_sb.auth.getSession=async()=>({data:{session:null}});},()=>{_sb.auth.getSession=async()=>({data:{session:{access_token:'synthetic',user:{id:'other'}}}});}]){setup();try{await chamarIASoap(cfg,{tipoAcao:'testar_conexao'});}catch(e){out.push(e.message);}}_sb.auth.getSession=async()=>makeSession();return{errors:out,calls:sent.length};});assert.equal(errors.errors.length,3);assert.equal(errors.calls,0);
  });
- await check('Endpoint de outro projeto não recebe sessão',async()=>{await mock(success);const r=await page.evaluate(async()=>{try{await chamarIASoap({endpoint:'https://other.supabase.co/functions/v1/test'},{tipoAcao:'testar_conexao'});}catch(e){return{error:e.message,calls:sent.length};}});assert.match(r.error,/mesmo projeto/);assert.equal(r.calls,0);});
+ await check('Endpoint de outro projeto não recebe sessão',async()=>{await mock(success);const r=await page.evaluate(async()=>{try{await chamarIASoap({endpoint:'https://other.supabase.co/functions/v1/test'},{tipoAcao:'testar_conexao'});}catch(e){return{error:e.message,calls:sent.length};}});assert.match(r.error,/função oficial/);assert.equal(r.calls,0);});
  await check('Prazo também cobre corpo da resposta que nunca termina',async()=>{
   const r=await page.evaluate(async()=>{const timer=window.setTimeout;window.setTimeout=(fn,ms,...args)=>timer(fn,ms===45000?25:ms,...args);let aborted=false;window.fetch=async(url,options)=>{options.signal.addEventListener('abort',()=>aborted=true);return{ok:true,status:200,json:()=>new Promise(()=>{})};};try{await chamarIASoap({endpoint:AI_SOAP_ENDPOINT_PADRAO},{tipoAcao:'testar_conexao'});}catch(e){return{name:e.name,aborted,message:explicarFalhaAISoap(e)};}finally{window.setTimeout=timer;}});assert.equal(r.name,'TimeoutError');assert.equal(r.aborted,true);assert.match(r.message,/Tempo de resposta/);
  });

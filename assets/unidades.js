@@ -4,6 +4,13 @@
   let resolvedOwner='';
   const original=(window.ESFUnidadesToledo?.unidades||[]).slice();
   const items=()=>window.ESFUnidadesToledo?.unidades||[];
+  function cnesMunicipal(nome){
+    if(!nome)return '';
+    const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
+    const alvo=norm(nome);
+    const matches=items().filter(u=>u.grupo!=='Consultórios particulares'&&/^\d{7}$/.test(u.codigo)&&[u.nome,u.nomeFonte].some(n=>norm(n)===alvo));
+    return matches.length===1?matches[0].codigo:'';
+  }
   const byId=id=>document.getElementById(id);
   const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function updateCatalog(units){
@@ -55,7 +62,7 @@
   }
   function receiveAssignment(unit){
     PERMISSOES_ATUAIS={...PERMISSOES_ATUAIS,unidade_escopo:unit};receive(CURRENT_AUTH_USER_ID,unit);
-    try{const cache=JSON.parse(localStorage.getItem('esf_sessao_cache')||'null');if(cache?.uid===CURRENT_AUTH_USER_ID){cache.profile=CURRENT_USER_PROFILE;cache.permissoes=PERMISSOES_ATUAIS;localStorage.setItem('esf_sessao_cache',JSON.stringify(cache));}}catch(_){}
+    _cacharSessaoOffline({id:CURRENT_AUTH_USER_ID});
   }
   function options(current=''){
     const groups=new Map();
@@ -107,6 +114,6 @@
     const select=byId('u-unidade'),button=byId('u-salvar-unidade');button.disabled=true;
     try{if(await change(CURRENT_AUTH_USER_ID,select.value,select))byId('user-modal').classList.remove('open');}finally{refresh();}
   }
-  window.ESFUnidades={options,refresh,carregarCatalogo:loadCatalog,cadastroHtml:registration,cadastrarConsultorio:createOffice,receberPerfil:receive,alterar:change,salvarMinhaUnidade:saveMine,iniciarSessao:()=>{resolvedOwner='';updateCatalog(original.slice());}};
+  window.ESFUnidades={options,refresh,cnesMunicipal,carregarCatalogo:loadCatalog,cadastroHtml:registration,cadastrarConsultorio:createOffice,receberPerfil:receive,alterar:change,salvarMinhaUnidade:saveMine,iniciarSessao:()=>{resolvedOwner='';updateCatalog(original.slice());}};
   document.addEventListener('DOMContentLoaded',refresh);
 })();

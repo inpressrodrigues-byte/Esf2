@@ -40,7 +40,9 @@ module.exports=async page=>{
   await visits.locator('summary').filter({hasText:'Profissional B'}).click();
   assert.match(await visits.innerText(),/relato fictício/);
   const all=await chart.textContent();for(const term of ['CNS fictício','Exame solicitado A','Resultado fictício A','Prescrição fictícia A','Lote X'])assert.ok(all.includes(term),term);
-  for(const term of ['Somente em uso','Exame descartado','Outro paciente','Outra unidade'])assert.ok(!all.includes(term),term);
+  for(const term of ['Exame descartado','Outro paciente','Outra unidade'])assert.ok(!all.includes(term),term);
+  assert.match(await chart.getByText('Resumo clínico',{exact:true}).locator('..').textContent(),/Medicamentos em uso.*Somente em uso/);
+  assert.doesNotMatch(await chart.locator('#prontuario-medicacoes').textContent(),/Somente em uso/);
   await chart.getByRole('link',{name:'Vacinas'}).click();
   for(const w of [1440,390]){
     await page.setViewportSize({width:w,height:w===390?844:960});await page.evaluate(()=>window.scrollTo(0,0));

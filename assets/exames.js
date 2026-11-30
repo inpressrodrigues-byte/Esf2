@@ -56,7 +56,7 @@
     }
     return c;
   }
-  function signature(p){const contextSnapshot=context(p);return JSON.stringify({patient:[native(p,'nome'),native(p,'cpf'),native(p,'nasc')],date:native(p,'data')||native(p,'data-hora'),context:Object.fromEntries([...ctxKeys,'consultaDate'].map(key=>[key,contextSnapshot[key]])),complaint:complaint(p),indication:v(p,'indicacao'),cart:cart(p)});}
+  function signature(p){const contextSnapshot=context(p),patient=[native(p,'nome'),native(p,'cpf'),native(p,'nasc')];const internalId=window.IdentidadePaciente?.contexto(p,true)?.id;if(internalId)patient.push(internalId);return JSON.stringify({patient,date:native(p,'data')||native(p,'data-hora'),context:Object.fromEntries([...ctxKeys,'consultaDate'].map(key=>[key,contextSnapshot[key]])),complaint:complaint(p),indication:v(p,'indicacao'),cart:cart(p)});}
   function valid(p,soap=false){
     if(!el(p,'cart'))return true;const o=order(p);
     if(o&&o.signature!==signature(p)){showToast('Exames: a avaliação ou o pedido mudou. Confira e confirme novamente a solicitação.');return false;}
@@ -124,12 +124,22 @@
     const o=order(p);if(!o||!valid(p))return '';
     return `SOLICITAÇÃO DE EXAMES\nPaciente: ${native(p,'nome')}\nNascimento: ${native(p,'nasc')||'não informado'}\nData: ${new Date(o.confirmedAt).toLocaleDateString('pt-BR')}\nProfissional: ${native(p,'enf')||native(p,'profissional')||CURRENT_USER_PROFILE?.nome||'conferir identificação e COREN'}\n\nIndicação: ${o.indication}${Number.isFinite(o.ig)?'\nIG na consulta: '+Math.floor(o.ig/7)+' semanas e '+o.ig%7+' dias':''}\n${lines(o)}\n\nFontes: ${[...new Set(o.items.filter(x=>!x.manual).map(x=>x.source.name+' · p. '+x.source.page))].join('; ')}\n\nConferir identificação, assinatura e registro no sistema oficial conforme fluxo da UBS.`;
   }
-  function print(p){const txt=requestText(p);if(!txt)return showToast('Confirme uma solicitação atual antes de imprimir.');const w=window.open('','_blank');if(!w)return showToast('Permita abrir a prévia de impressão no navegador.');w.opener=null;w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Solicitação de exames</title><style>body{font:14px/1.5 Arial;margin:32px;color:#172c22}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}@media print{button{display:none}}</style></head><body><button onclick="window.print()">Imprimir / salvar PDF</button><pre>${esc(txt)}</pre><p>________________________________________<br>Assinatura e identificação profissional / COREN</p></body></html>`);w.document.close();}
+  async function print(p){
+    const txt=requestText(p);if(!txt)return showToast('Confirme uma solicitação atual antes de imprimir.');
+    const w=window.open('','_blank');if(!w)return showToast('Permita abrir a prévia de impressão no navegador.');
+    w.opener=null;
+    w.document.body.textContent='Preparando solicitação para impressão…';
+    const marca=await carregarMarcaMunicipalLaudo().catch(()=>'');
+    if(w.closed)return;
+    w.document.open();
+    w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Solicitação de exames</title><style>@page{size:A4;margin:14mm}body{font:14px/1.5 Arial;margin:32px;color:#172c22}header{margin-bottom:1rem}header img{display:block;width:240px;max-width:100%;height:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}@media print{body{margin:0}button{display:none}}</style></head><body><header>${marca?`<img width="482" height="101" src="${marca}" alt="Prefeitura de Toledo e Secretaria da Saúde">`:"Prefeitura de Toledo · Secretaria da Saúde"}</header><button onclick="window.print()">Imprimir / salvar PDF</button><pre>${esc(txt)}</pre><p>________________________________________<br>Assinatura e identificação profissional / COREN</p></body></html>`);
+    w.document.close();
+  }
   const options=(values,empty='Não avaliado')=>`<option value="">${empty}</option>`+values.map(x=>{const [value,label]=Array.isArray(x)?x:[x,x];return `<option value="${esc(value)}">${esc(label)}</option>`;}).join('');
   const field=(p,k,label,values)=>`<div class="f" data-exctx="${k}"><label for="${p}-exkit-${k}">${label}</label><select id="${p}-exkit-${k}">${options(values)}</select></div>`;
   function render(p){
     if(!el(p,'painel'))return;const c=context(p),rule=ruleLookup(c),id=v(p,'kit'),b=id?R.build(id,c):null;
-    el(p,'sugestoes').innerHTML=R.suggests(complaint(p),c).map(k=>`<button class="btn btn-s" type="button" data-ex-suggest="${k}">${esc(R.kits.find(x=>x.id===k).name)}</button>`).join('')||'<span>Nenhum kit sugerido pela queixa atual. Você pode escolher abaixo.</span>';
+    el(p,'sugestoes').innerHTML=(c.alarmeSistemico?[]:R.suggests(window.ProtocoloConsulta?.positive(complaint(p)).join(' | ')??complaint(p),c)).map(k=>`<button class="btn btn-s" type="button" data-ex-suggest="${k}">${esc(R.kits.find(x=>x.id===k).name)}</button>`).join('')||'<span>Nenhum kit sugerido pela queixa atual. Você pode escolher abaixo.</span>';
     const keys=new Set(['ist-lesoes','parasitoses'].includes(id)?['alerta']:['scope','gestante','alerta',...(id.startsWith('pn')?['diabetes','rh','coombs','toxo','totg','sifilis','dumDesconhecida','cito','ig']:id==='itu'&&c.gestante!=='Sim'?['ituSimples','ituCultura']:id==='dmgest'?['diabetes','compartilhado','ig']:id==='corrimento'?['duvida']:id==='contracepcao'?['cito']:id==='sifilis'?['sifilis']:[])]);
     if(id.endsWith('-2026'))keys.delete('cito');
     el(p,'painel').querySelectorAll('[data-exctx]').forEach(e=>{e.hidden=!keys.has(e.dataset.exctx)||e.dataset.exctx==='gestante'&&c.nativePregnancy||['pna','pnc'].includes(p)&&['scope','gestante','ig'].includes(e.dataset.exctx)||['smu','prev','puerp'].includes(p)&&e.dataset.exctx==='scope'||p==='smu'&&e.dataset.exctx==='gestante';});
@@ -158,12 +168,82 @@
     }
     for(const [p,name]of [['pna','gerarSoapAutomatoPna'],['pnc','gerarSoapAutomatoPnc'],['prev','gerarSoapPreventivo'],['id','gerarSoapIdoso']]){const original=window[name];window[name]=function(...args){if(!valid(p))return;const r=original.apply(this,args);appendSoap(p);return r;};}
     const gen=window.gerarSoapGenerico;window.gerarSoapGenerico=function(p,...args){if(!valid(p))return;const r=gen.call(this,p,...args);appendSoap(p);return r;};
-    const restore=window.restaurarDadosModulo;window.restaurarDadosModulo=function(p,...args){const r=restore.call(this,p,...args);render(p);return r;};
+    const restore=window.restaurarDadosModulo;window.restaurarDadosModulo=function(p,...args){cancelPdfReview(p);const file=byId(p+'-pdf-file');if(file)file.value='';const r=restore.call(this,p,...args);render(p);return r;};
     const nav=window.go;window.go=function(...args){const r=nav.apply(this,args);const p=prefixoPaginaAtual();if(anchors[p])render(p);return r;};
     const save=window.salvarAtendimentoModulo;window.salvarAtendimentoModulo=function(tipo,...args){if(!valid(MODULOS_ATENDIMENTO[tipo]?.prefix,true))return;return save.call(this,tipo,...args);};
     const ai=window.gerarSoapPorIA;window.gerarSoapPorIA=function(...args){if(!valid(prefixoPaginaAtual(),true))return;return ai.apply(this,args);};
     const copy=window.podeCopiarSoapAtual;window.podeCopiarSoapAtual=function(...args){return valid(prefixoPaginaAtual(),true)&&copy.apply(this,args);};
   }
-  window.ESFExames={context,cart,order,build:kit,confirm:confirmOrder,render,open,validate:valid,appendSoap,requestText};
+  const labPdfRuns=new Map();
+  function cancelPdfReview(p){
+    labPdfRuns.delete(p);
+    byId(p+'-exames-alert')?.replaceChildren();
+  }
+  async function reviewPdf(p){
+    const fileField=byId(p+'-pdf-file'),out=byId(p+'-exames-alert'),file=fileField?.files[0];
+    if(!out)return;
+    cancelPdfReview(p);
+    if(!file){out.textContent='Anexe o PDF do laudo.';return;}
+    const context=()=>JSON.stringify([escopoDadosClinicos().chave,byId(p+'-cpf')?.value,byId(p+'-nome')?.value,byId(p+'-nasc')?.value,window.IdentidadePaciente?.contexto(p,true)?.id]);
+    const initial=context(),run=Symbol();
+    const current=()=>labPdfRuns.get(p)===run&&fileField.files[0]===file&&context()===initial;
+    labPdfRuns.set(p,run);
+    out.textContent='Lendo o laudo para conferência…';
+    try{
+      if(!window.pdfjsLib)await garantirPdfJs();
+      if(!window.pdfjsLib)throw new Error('Leitor de PDF indisponível. Registre o resultado manualmente.');
+      const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+      let text='';
+      try{
+        if(pdf.numPages>30)throw new Error('Use um PDF de laudo com até 30 páginas ou registre os resultados manualmente.');
+        for(let i=1;i<=pdf.numPages;i++){
+          if(!current())return;
+          const content=await (await pdf.getPage(i)).getTextContent();
+          text+=content.items.map(it=>it.str+(it.hasEOL?'\n':' ')).join('')+'\n';
+        }
+      }finally{await pdf.destroy?.();}
+      if(!current())return;
+      const rules=[
+        ['hb','Hemoglobina','g/dL',/\bHEMOGLOBINA[ \t:|]{0,20}(\d{1,2}(?:[.,]\d{1,2})?)[ \t]*g\/dL\b/gi],
+        ['glic','Glicemia de jejum','mg/dL',/\bGLICEMIA[ \t]+(?:DE[ \t]+)?JEJUM[ \t:|]{0,20}(\d{2,3}(?:[.,]\d{1,2})?)[ \t]*mg\/dL\b/gi]
+      ];
+      const rows=rules.flatMap(([key,label,unit,pattern])=>{
+        const matches=[...new Set([...text.matchAll(pattern)].map(match=>match[1].replace(',','.')))];
+        const field=document.querySelector('#'+(p==='pu'?'pu-':'')+'exr-'+key+' .ex-val');
+        return matches.length===1&&field?[{key,label,unit,value:matches[0],field,original:field.value}]:[];
+      });
+      if(!rows.length){out.textContent='Nenhum resultado com valor e unidade inequívocos. Confira o laudo e registre manualmente.';return;}
+      const card=document.createElement('div');card.className='alert alert-i';
+      const group=document.createElement('fieldset');
+      const legend=document.createElement('legend');legend.textContent='Conferir resultados extraídos';group.append(legend);
+      function option(label){
+        const wrapper=document.createElement('label'),input=document.createElement('input');
+        input.type='checkbox';wrapper.className='soft-check';
+        wrapper.append(input,document.createTextNode(' '+label));group.append(wrapper);return input;
+      }
+      const marked=rows.map(row=>option(row.label+' · '+row.value.replace('.',',')+' '+row.unit));
+      const identity=option('Conferi paciente, data de coleta e unidades no laudo.');
+      const apply=document.createElement('button');apply.type='button';apply.className='btn btn-p';
+      apply.textContent='Registrar resultados conferidos';apply.disabled=true;
+      group.addEventListener('change',()=>{apply.disabled=!identity.checked||!marked.some(input=>input.checked);});
+      apply.onclick=()=>{
+        const chosen=rows.filter((_,index)=>marked[index].checked);
+        if(!current()||prefixoPaginaAtual()!==p||!identity.checked||!chosen.length||
+          chosen.some(row=>row.field.value!==row.original)){
+          cancelPdfReview(p);out.textContent='O atendimento ou os resultados mudaram. Leia o laudo novamente para conferir.';return;
+        }
+        for(const {field,value,key} of chosen){
+          field.value=value;
+          if(p==='pu')avaliaExamePu(field,key);else avaliaExame(field,key,'gestante');
+          field.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        cancelPdfReview(p);out.textContent='Resultados conferidos registrados.';
+      };
+      card.append(group,apply);out.replaceChildren(card);
+    }catch(error){
+      if(current())out.textContent=error.message||'Não foi possível ler o laudo. Registre os resultados manualmente.';
+    }
+  }
+  window.ESFExames={context,cart,order,build:kit,confirm:confirmOrder,render,open,validate:valid,appendSoap,requestText,reviewPdf,cancelPdfReview};
   document.addEventListener('DOMContentLoaded',mount);
 })();

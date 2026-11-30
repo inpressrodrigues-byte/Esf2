@@ -51,10 +51,10 @@
     const search=field(toolbar,'Buscar por nome, CPF, responsável ou descrição','search','busca');
     const state=node('p');state.setAttribute('role','status');
     const entry=node('details'),list=node('div');entry.className='card';list.className='card';root.append(toolbar,entry,state,list);
-    let rows=[],vagasDia=[],patients={},viewKey='',writeLock=false,segment='Em aberto';
+    let rows=[],vagasDia=[],patients={},viewKey='',writeLock=false,segment='Em aberto',preencherPaciente;
     const current=()=>active(g,s.chave);
     const filterKey=()=>JSON.stringify([unit.value,mode.value,day.value]);
-    function patientName(cpf,row){return row?.pacientes?.nome||patients[cpf]?.nome||cpf;}
+    function patientName(cpf,row){return row?.identidade?.nome||row?.pacientes?.nome||patients[cpf]?.nome||cpf||'Cadastro indisponível';}
     async function escrever(button,fn,onOk) {
       if(!current()||writeLock)return;
       writeLock=true;button.disabled=true;const key=filterKey();
@@ -70,7 +70,7 @@
       } finally{writeLock=false;button.disabled=false;}
     }
     function fillForm(){
-      entry.replaceChildren();entry.open=false;
+      entry.replaceChildren();entry.open=false;preencherPaciente=null;
       const modeName=mode.value, action=modeName==='Vacinação'?'Registrar dose':modeName==='Atividades coletivas'?'Registrar atividade':modeName==='Imóveis'?'Cadastrar imóvel':'Nova entrada';
       entry.hidden=['Produção','Retornos de vacina'].includes(modeName);if(entry.hidden)return;
       entry.append(node('summary',action));
@@ -85,8 +85,27 @@
         return;
       }
       const isDose=modeName==='Vacinação',group=modeName==='Atividades coletivas',operational=!group&&!isDose;
-      let cpf,estado,vagas,prof,dia,dose,lote,fabricante,proxima,count,members;
-      if(!group){cpf=field(grid,'CPF do paciente cadastrado','text');cpf.required=true;cpf.inputMode='numeric';}
+      let cpf,useInternal,internal,estado,vagas,prof,dia,dose,lote,fabricante,proxima,count,members;
+      if(!group){
+        cpf=field(grid,'CPF do paciente cadastrado','text');cpf.required=true;cpf.inputMode='numeric';
+        useInternal=field(grid,'Usar identificação interna','checkbox');
+        internal=field(grid,'Identificador interno do paciente','text');internal.autocomplete='off';internal.maxLength=36;
+        const updateIdentity=()=>{
+          cpf.disabled=cpf.parentElement.hidden=useInternal.checked;
+          internal.disabled=internal.parentElement.hidden=!useInternal.checked;
+          internal.required=useInternal.checked;
+        };
+        useInternal.onchange=updateIdentity;updateIdentity();
+        preencherPaciente=(paciente,agendar)=>{
+          if(paciente.id){useInternal.checked=true;internal.value=paciente.id;updateIdentity();internal.readOnly=true;}
+          else{cpf.value=paciente.cpf;cpf.readOnly=true;}
+          useInternal.disabled=true;
+          const preview=node('p',paciente.nome);preview.className='alert alert-i';
+          grid.before(preview);
+          if(agendar){estado.value='Agendado';estado.dispatchEvent(new Event('change'));}
+          entry.open=true;
+        };
+      }
       if(operational){
         estado=field(grid,'Entrada','','',modeName==='Cuidado compartilhado'?['Compartilhado']:modeName==='Aguardando vaga'?['Aguardando vaga']:['Aguardando atendimento','Agendado','Aguardando vaga','Compartilhado']);
         prof=field(grid,'Profissional responsável','text');prof.required=true;prof.maxLength=160;prof.value=CURRENT_USER_PROFILE?.nome||'';
@@ -105,15 +124,19 @@
       const motivo=field(grid,isDose?'Vacina':group?'Tema e tipo de atividade':'Motivo ou questão para a equipe','textarea');motivo.required=true;motivo.maxLength=operational?1000:300;
       const save=node('button','Salvar');save.type='submit';save.className='btn btn-p';form.append(save);
       form.onsubmit=e=>{
-        e.preventDefault();const patient=cpf&&normalizarCPF(cpf.value),u=unit.value;
-        if(cpf&&patient.length!==11){state.textContent='Informe o CPF com 11 dígitos.';cpf.focus();return;}
+        e.preventDefault();
+        const id=useInternal?.checked?internal.value.trim().toLowerCase():'',u=unit.value;
+        const patient=cpf&&!useInternal.checked?normalizarCPF(cpf.value):'';
+        if(useInternal?.checked&&!window.IdentidadePaciente?.uuid(id)){state.textContent='Confira o identificador interno do prontuário.';internal.focus();return;}
+        if(cpf&&!useInternal.checked&&patient.length!==11){state.textContent='Informe o CPF com 11 dígitos.';cpf.focus();return;}
         if(isDose&&proxima.value&&proxima.value<=dia.value){state.textContent='A próxima dose precisa ter uma data posterior à realização.';return;}
         const vaga=estado?.value==='Agendado'?vagas?.value():null;
         if(estado?.value==='Agendado'&&!vaga){state.textContent='Selecione uma vaga disponível.';return;}
-        const payload=operational?{id:key,cpf:patient,unidade:u,estado:estado.value,profissional:vaga?.profissional||prof.value.trim(),motivo:motivo.value.trim(),horario:vaga?.inicio||null,horario_id:vaga?.id||null}
+        const payload=operational?{id:key,cpf:patient||null,unidade:u,estado:estado.value,profissional:vaga?.profissional||prof.value.trim(),motivo:motivo.value.trim(),horario:vaga?.inicio||null,horario_id:vaga?.id||null}
           :{id:key,unidade:u,tipo:isDose?estado.value:'Atividade coletiva',dia:dia.value,descricao:motivo.value.trim(),cpf:patient||null,
             participantes:group?Number(count.value):null,participantes_cpf:group?members.value.split(/\n/).filter(v=>v.trim()).map(v=>normalizarCPF(v)):[],
             dose:dose?.value.trim()||null,lote:lote?.value.trim()||null,fabricante:fabricante?.value.trim()||null,proxima:proxima?.value||null};
+        if(id)payload.paciente_id=id;
         escrever(save,()=>_sb.from(operational?'agenda_ubs':'acoes_ubs').insert(payload).select('id').maybeSingle(),fillForm);
       };
     }
@@ -136,7 +159,7 @@
     }
     function draw(){
       list.replaceChildren();const q=search.value.trim().toLocaleLowerCase('pt-BR');
-      let filtered=rows.filter(r=>professional.hidden||!professional.value||r.profissional===professional.value).filter(r=>[r.cpf,patientName(r.cpf,r),r.descricao,r.profissional,r.motivo,r.estado,r.microarea,r.endereco,r.complemento].join(' ').toLocaleLowerCase('pt-BR').includes(q));
+      let filtered=rows.filter(r=>professional.hidden||!professional.value||r.profissional===professional.value).filter(r=>[r.cpf,r.paciente_id,patientName(r.cpf,r),r.descricao,r.profissional,r.motivo,r.estado,r.microarea,r.endereco,r.complemento].join(' ').toLocaleLowerCase('pt-BR').includes(q));
       if(mode.value==='Agenda e fila'){
         const strip=node('nav');strip.className='agenda-segmentos';strip.setAttribute('aria-label','Etapas da agenda');
         const matches=(r,label)=>label==='Em aberto'?fase(r.estado)!=='Encerrados':fase(r.estado)===label;
@@ -165,7 +188,7 @@
             escrever(save,()=>_sb.from('imoveis_ubs').update({ativo:!row.ativo,justificativa:motivo.value.trim()}).eq('id',row.id).eq('versao',row.versao).select('id').maybeSingle());
           });details.append(save);
         }else if(row.estado){
-          const patient=btn(patientName(row.cpf,row),()=>abrirPaciente(row.cpf,unit.value));
+          const patient=btn(patientName(row.cpf,row),()=>row.paciente_id?ProntuarioAPS.abrirIdentidade(row.paciente_id,row.unidade):abrirPaciente(row.cpf,row.unidade));
           patient.className='agenda-paciente';patient.title='Abrir prontuário';
           card.className='agenda-linha';const title=node('div');title.className='agenda-resumo';
           const time=node('time',row.horario?AgendaClinica.clock(row.horario):'Encaixe'),badge=node('span',row.estado);badge.className='agenda-estado';badge.dataset.fase=fase(row.estado);
@@ -202,7 +225,7 @@
             });card.append(open);
           }
           transitions(row,card);
-        } else card.append(node('strong',row.descricao+' · '+(row.cpf?patientName(row.cpf):row.participantes+' participantes')),
+        } else card.append(node('strong',row.descricao+' · '+(row.cpf||row.paciente_id?patientName(row.cpf,row):row.participantes+' participantes')),
           node('p',[row.dia,row.tipo,row.dose,row.lote&&'Lote '+row.lote,row.fabricante,row.proxima&&'Próxima dose '+row.proxima].filter(Boolean).join(' · ')));
         if(row.participantes_cpf?.length){const members=node('details');members.append(node('summary','Participantes identificados'));
           for(const cpf of row.participantes_cpf)members.append(node('p',patientName(cpf)));card.append(members);}
@@ -221,17 +244,18 @@
       if(!current()||!d||!u)return;
       try{
         const start=new Date(d+'T00:00:00-03:00'),finish=new Date(+start+86400000);
-        const queue=()=>_sb.from('agenda_ubs').select('*,pacientes(nome:dados->>nome)').eq('unidade',u);
-        const tasks=()=>_sb.from('acoes_ubs').select('*').eq('unidade',u).eq('dia',d);
+        const identityColumns='*,pacientes(nome:dados->>nome),identidade:pacientes_sem_cpf(nome,nascimento,nome_mae,cns,cpf)';
+        const queue=()=>_sb.from('agenda_ubs').select(identityColumns).eq('unidade',u);
+        const tasks=()=>_sb.from('acoes_ubs').select(identityColumns).eq('unidade',u).eq('dia',d);
         const wait=m==='Aguardando vaga',share=m==='Cuidado compartilhado',prod=m==='Produção';
         let data;
         if(m==='Imóveis')data=await loadPages(()=>_sb.from('imoveis_ubs').select('*').eq('unidade',u));
         else if(wait||share)data=await loadPages(()=>queue().in('estado',wait?['Aguardando vaga']:['Compartilhado','Respondido']));
         else if(m==='Retornos de vacina'){
-          const doses=await loadPages(()=>_sb.from('acoes_ubs').select('*').eq('unidade',u).in('tipo',['Dose aplicada','Dose transcrita']).lte('dia',d));
+          const doses=await loadPages(()=>_sb.from('acoes_ubs').select(identityColumns).eq('unidade',u).in('tipo',['Dose aplicada','Dose transcrita']).lte('dia',d));
           const ultimas=new Map();
           for(const r of doses){
-            const key=JSON.stringify([r.cpf,r.descricao.trim().toLocaleLowerCase('pt-BR')]),old=ultimas.get(key);
+            const key=JSON.stringify([r.cpf||r.identidade?.cpf||r.paciente_id,r.descricao.trim().toLocaleLowerCase('pt-BR')]),old=ultimas.get(key);
             if(!old||r.dia>old.dia||r.dia===old.dia&&r.criado_em>old.criado_em)ultimas.set(key,r);
           }
           data=[...ultimas.values()].filter(r=>r.proxima&&r.proxima<=d);
@@ -263,8 +287,24 @@
     ChamadorAPS.panel(toolbar,unit,current);
     AgendaClinica.availability(toolbar,unit,day,current,()=>{refresh();fillForm();});
     toolbar.append(btn('Atualizar lista',()=>refresh()));switchView();
-    retomar={scope:s.chave,atualizar:()=>refresh(false)};
+    retomar={
+      scope:s.chave,atualizar:()=>refresh(false),
+      iniciar(paciente,acao){
+        if(![...unit.options].some(option=>option.value===paciente.unidade))return;
+        unit.value=paciente.unidade;
+        mode.value=acao==='vacina'?'Vacinação':'Agenda e fila';
+        segment='Em aberto';switchView();
+        preencherPaciente?.(paciente,acao==='agenda');
+      }
+    };
     timer=setInterval(()=>{if(current()&&!document.hidden&&!entry.open&&!list.querySelector('details[open]')&&!writeLock)refresh(false);},20000);
   }
-  window.EquipeAPS={navegar,limpar};
+  function abrirParaPaciente(paciente,acao){
+    if(!_sb||window.MODO_OFFLINE||!temPermissao('ver_historico')||!moduloAtivo('equipe'))return;
+    const scope=escopoDadosClinicos();
+    if(!scope.permitido||(!scope.municipal&&scope.unidade!==paciente.unidade))return;
+    go('equipe');
+    if(retomar?.scope===scope.chave)retomar.iniciar(paciente,acao);
+  }
+  window.EquipeAPS={navegar,limpar,abrirParaPaciente};
 })();

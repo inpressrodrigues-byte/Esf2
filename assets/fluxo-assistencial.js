@@ -4,25 +4,101 @@ const id=x=>x==='pnc-sang-marcado'?document.querySelector('[data-sang-marcado]')
 const make=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
 function button(label,action){const b=make('button',label);b.type='button';b.className='btn btn-s';b.onclick=action;return b;}
 function dateOf(a){const p=MODULOS_ATENDIMENTO[a.tipo]?.prefix;return a.dados?.[p+'-data']||a.dados?.[p+'-data-hora']?.slice(0,10)||a.data?.slice(0,10)||'';}
+const teamHistory=new Map();
+function carregarHistoricoEquipe(p,followup){
+ const cpf=normalizarCPF(value(p+'-cpf')),nasc=value(p+'-nasc'),scope=escopoDadosClinicos();
+ const identity=window.IdentidadePaciente?.contexto(p,true),internalId=identity?.id||'';
+ const unit=identity?.unidade||(scope.municipal?carregarPacientes()[cpf]?.unidade:scope.unidade);
+ if(!followup||(!internalId&&cpf.length!==11)||!scope.permitido||!unit||!temPermissao('ver_historico')||!_sb||!navigator.onLine||window.MODO_OFFLINE){
+   teamHistory.delete(p);return '';
+ }
+ const key=JSON.stringify([scope.chave,unit,cpf,nasc,internalId]);
+ const existing=teamHistory.get(p);
+ if(existing?.key===key)return existing.status;
+ const request={key,records:[],status:'loading'};
+ teamHistory.set(p,request);
+ const receive=(records,status)=>{
+   if(teamHistory.get(p)!==request||scope.chave!==escopoDadosClinicos().chave||
+     cpf!==normalizarCPF(value(p+'-cpf'))||nasc!==value(p+'-nasc')||value(p+'-modalidade')!=='acompanhamento'||
+     internalId!==(window.IdentidadePaciente?.contexto(p,true)?.id||''))return;
+   request.records=records;request.status=status;historico(p);
+ };
+ window.ProntuarioAPS.consultarAtendimentos(cpf,unit,internalId)
+   .then(records=>receive(records,'loaded'),()=>receive([],'failed'));
+ return request.status;
+}
 function registros(p){
  const cpf=normalizarCPF(value(p+'-cpf')),birth=value(p+'-nasc');
- if(cpf.length!==11||!temPermissao('ver_historico'))return [];
- return carregarAtendimentos().filter(a=>{const prefix=MODULOS_ATENDIMENTO[a.tipo]?.prefix,d=a.dados;if(!prefix||!d||a.id===ATENDIMENTO_EM_EDICAO)return false;
- const dob=d[prefix+'-nasc'];return normalizarCPF(a.cpf||d[prefix+'-cpf'])===cpf&&(!birth||!dob||birth===dob);}).sort((a,b)=>dateOf(b).localeCompare(dateOf(a)));
+ const scope=escopoDadosClinicos();
+ const identity=window.IdentidadePaciente?.contexto(p,true),internalId=identity?.id||'';
+ if((!internalId&&cpf.length!==11)||!scope.permitido||!temPermissao('ver_historico'))return [];
+ const local=carregarAtendimentos(),unit=identity?.unidade||(scope.municipal?carregarPacientes()[cpf]?.unidade:scope.unidade);
+ const snapshot=teamHistory.get(p),includeTeam=value(p+'-modalidade')==='acompanhamento'&&snapshot?.key===JSON.stringify([scope.chave,unit,cpf,birth,internalId]);
+ const rows=new Map((includeTeam?snapshot.records:[]).map(a=>[a.id,a]));
+ for(const a of local)if(!rows.has(a.id)||a.synced===false)rows.set(a.id,a);
+ return [...rows.values()].filter(a=>{const prefix=MODULOS_ATENDIMENTO[a.tipo]?.prefix,d=a.dados;if(!prefix||!d||a.id===ATENDIMENTO_EM_EDICAO)return false;
+ const dob=d[prefix+'-nasc'];
+ const sameIdentity=internalId&&a.paciente_id===internalId;
+ const sameCpf=cpf.length===11&&normalizarCPF(a.cpf||d[prefix+'-cpf'])===cpf;
+ return (sameIdentity||sameCpf)&&(!birth||!dob||birth===dob);})
+   .sort((a,b)=>dateOf(b).localeCompare(dateOf(a))||String(b.data||'').localeCompare(String(a.data||'')));
 }
 function syncField(key,v){const field=id(key);if(!field||!v||field.value)return;field.value=v;field.dispatchEvent(new Event('input',{bubbles:true}));}
 const triagens=['pezinho','orelhinha','olhinho','coracao','lingua'];
+function ultimoPlano(p,records){
+ const record=records.find(a=>MODULOS_ATENDIMENTO[a.tipo].prefix===p)||records[0];
+ const previous=MODULOS_ATENDIMENTO[record.tipo].prefix,dados=record.dados;
+ const box=make('section');
+ box.append(make('h4','Atendimento anterior · '+record.tipo+' · '+dateOf(record).split('-').reverse().join('/')));
+ const problemas=(Array.isArray(dados.__ciap2)?dados.__ciap2:[]).map(item=>item?.code)
+   .filter(code=>typeof code==='string'&&/^[A-Z]\d{2}$/.test(code))
+   .map(code=>[code,window.ESFCiap?.description(code)].filter(Boolean).join(' · '));
+ const planoBruto=dados[SOAP_IDS_MODULO[previous]?.p];
+ const plano=window.SOAPEtapas?.textoFinal(planoBruto)??planoBruto;
+ for(const [label,value] of [
+   ['Problemas registrados',problemas.join(', ')],['Plano registrado',plano],
+   ['Encaminhamento',dados[previous+'-encaminhamento']],['Retorno',dados[previous+'-retorno']],
+   ['Meta assistencial',dados[previous+'-pc-resultado']]
+ ]){
+   if(typeof value==='string'&&value.trim()&&(label==='Plano registrado'||!String(plano||'').includes(value.trim()))){
+     box.append(make('p',label+' · '+value.trim()));
+   }
+ }
+ if(box.childElementCount===1)box.append(make('p','Abra a evolução abaixo para conferir o registro.'));
+ return box;
+}
 function historico(p){
- const box=id(p+'-historico-consulta');if(!box)return;box.replaceChildren();const records=registros(p);box.hidden=!records.length;
+ const box=id(p+'-historico-consulta');if(!box)return;box.replaceChildren();
+ const mode=window.SOAPEtapas?.refreshMode(p),followup=mode==='acompanhamento';
+ const team=carregarHistoricoEquipe(p,followup),records=registros(p);
+ const internalId=window.IdentidadePaciente?.contexto(p,true)?.id||'';
+ const identity=JSON.stringify([escopoDadosClinicos().chave,value(p+'-cpf'),value(p+'-nasc'),internalId,team]);
+ const changed=box.dataset.continuidadeIdentidade!==identity||box.dataset.continuidadeModo!==mode;
+ box.dataset.continuidadeIdentidade=identity;box.dataset.continuidadeModo=mode||'';
+ box.hidden=!records.length&&!followup;
  window.SeguimentoAPS?.mostrar(p,records);
  window.ContinuidadeAPS?.mostrar(p,records);
  window.Prenatal2026?.followup(p,records);
+ if(changed){
+   box.open=followup;
+   for(const suffix of ['seguimento-exames','resumo-longitudinal']){
+     const details=id(p+'-'+suffix);if(details&&!details.hidden)details.open=followup;
+   }
+ }
  if(p==='pu')for(const k of triagens){
    const hint=id('pu-anterior-'+k),a=records.find(a=>a.tipo==='Puericultura'&&(a.dados['pu-t-'+k]||a.dados['cm1m-t-'+k]));
    if(hint)hint.textContent=a?'Registrado em '+dateOf(a)+': '+(a.dados['pu-t-'+k]||a.dados['cm1m-t-'+k])+'. Preencha se houver atualização.':'';
  }
- if(!records.length)return;
+ if(!records.length){
+   if(followup)box.append(make('summary','Histórico do paciente'),make('p',
+     !internalId&&normalizarCPF(value(p+'-cpf')).length<11?'Identifique o paciente para consultar atendimentos anteriores.':
+     team==='loading'?'Carregando atendimentos da equipe…':
+     team==='failed'?'Não foi possível carregar as consultas da equipe.':'Histórico anterior indisponível para este atendimento.'));
+   return;
+ }
  box.append(make('summary','Histórico do paciente · '+records.length+' atendimento(s)'));
+ if(team==='failed')box.append(make('p','Não foi possível carregar a equipe. Exibindo o histórico disponível neste aparelho.'));
+ if(followup)box.append(ultimoPlano(p,records));
  for(const a of records){
  const q=MODULOS_ATENDIMENTO[a.tipo].prefix,d=a.dados,date=dateOf(a),section=make('details');section.append(make('summary',a.tipo+' · '+date.split('-').reverse().join('/')));
  const pairs=[['Alergias',['alergia','alergias','alergia-medicamentos']],['Medicamentos',['med','medicamentos']],['Antecedentes',['antecedentes','cron','comorbidades','antecedentes-gineco']],['História familiar',['familiares','antecedentes-familiares']],['Exames',['exames','exames-recebidos']]];
@@ -42,7 +118,16 @@ function historico(p){
  }
  if(p==='pu'&&q==='pu'){const old=triagens.map(k=>[k,d['pu-t-'+k]||d['cm1m-t-'+k]]).filter(([,v])=>v);if(old.length)section.append(make('p','Triagens registradas · '+old.map(([k,v])=>k+' '+v).join(', ')));
  const measures=['peso','alt','pc'].filter(k=>d['pu-'+k]);if(measures.length)section.append(make('p',measures.map(k=>({peso:'Peso',alt:'Comprimento/estatura',pc:'PC'})[k]+' '+d['pu-'+k]+(k==='peso'?' kg':' cm')).join(' · ')));}
- if(p==='prev'&&q==='prev'&&d['prev-mat']&&!d['prev-vinculo-coleta']&&!ATENDIMENTO_EM_EDICAO&&!value('prev-mat'))section.append(button('Registrar resultado desta coleta',()=>{if(!registros('prev').some(r=>r.id===a.id))return;id('prev-vinculo-coleta').value=a.id;id('prev-vinculo-coleta').dispatchEvent(new Event('input',{bubbles:true}));id('prev-origem-resultado').textContent='Resultado da coleta de '+date;document.querySelector('[aria-controls="prev-5"]').click();}));
+ const coletaAnterior=d['prev-metodo']==='dna'?d['prev-hpv-amostra']&&!d['prev-hpv-resultado']:d['prev-mat']&&!d['prev-res-data'];
+ if(p==='prev'&&q==='prev'&&coletaAnterior&&!d['prev-vinculo-coleta']&&!ATENDIMENTO_EM_EDICAO&&!value('prev-mat')&&!value('prev-hpv-amostra')){
+   section.append(button('Registrar resultado desta coleta',()=>{
+     if(!registros('prev').some(r=>r.id===a.id))return;
+     id('prev-metodo').value=d['prev-metodo']||'';
+     window.RastreamentoColo?.render();
+     id('prev-vinculo-coleta').value=a.id;id('prev-vinculo-coleta').dispatchEvent(new Event('input',{bubbles:true}));
+     id('prev-origem-resultado').textContent='Resultado da coleta de '+date;document.querySelector('[aria-controls="prev-5"]').click();
+   }));
+ }
  const old=make('details');old.append(make('summary','Consultar registro anterior'),make('p',a.soap||'Sem evolução disponível.'));section.append(old);box.append(section);
  }
 }
@@ -123,7 +208,7 @@ function mount(){
  if(e===history)continue;if(e.tagName==='DETAILS')e.dataset.complementar='1';else fold(e,'Plano de cuidados de enfermagem (SAE)');}
  for(const card of page.querySelectorAll('.card')){const title=card.querySelector(':scope > .ct')?.textContent.trim();
  if(/^(Dados da Gestação e Parto|Anexar Laudo em PDF|Resultados de Exames — Criança|Histórico de rastreamento e antecedentes cervicais)/.test(title))fold(card,title);}
- const mode=button('Modo ampliado',()=>{const wide=mode.getAttribute('aria-pressed')!=='true';mode.setAttribute('aria-pressed',String(wide));mode.textContent=wide?'Voltar ao modo objetivo':'Modo ampliado';page.querySelectorAll('details[data-complementar]').forEach(d=>d.open=wide);});
+ const mode=button('Mostrar campos complementares',()=>{const wide=mode.getAttribute('aria-pressed')!=='true';mode.setAttribute('aria-pressed',String(wide));mode.textContent=wide?'Recolher campos complementares':'Mostrar campos complementares';page.querySelectorAll('details[data-complementar]').forEach(d=>d.open=wide);});
  mode.setAttribute('aria-pressed','false');mode.classList.add('mode-switch');tabs.before(mode);
  page.addEventListener('input',e=>{if(e.target.id===p+'-nasc')historico(p);});
  page.addEventListener('input',e=>{if(e.target.id===p+'-cpf'){historico(p);for(const k of [p+'-abertura-ref',p+'-vinculo-coleta'])if(id(k))id(k).value='';if(p==='prev')id('prev-origem-resultado').textContent='';}});

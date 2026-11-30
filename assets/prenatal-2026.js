@@ -3,6 +3,7 @@
   'use strict';
   const source = 'https://www.toledo.pr.gov.br/sites/default/files/paginabasica-2026-11/protocolo_pre_natal_final_assinado.pdf';
   const missingDuration = 'O quadro não informa duração em dias.';
+  const urlForPage = page => source+'#page='+(page+2);
   const afterCare = 'Considerar após avaliar o quadro, afastar sinais de alarme e verificar alergias e contraindicações.';
   const analgesia = 'Paracetamol 500 mg a cada 6 horas, se dor. O quadro cita também dipirona 500 mg a cada 6 horas, se dor. Conferir a bula e a idade gestacional antes de considerar dipirona.';
   const rules = [
@@ -16,9 +17,11 @@
     ['Insônia', /insonia|dificuldade (?:para|de) dormir/, 28, 'Investigar estresse, posição para dormir e desconfortos. Orientar higiene do sono, relaxamento e evitar telas antes de dormir.'],
     ['Queixas urinárias ou ITU na gestação', /disuria|\bitu\b|infeccao urinaria|bacteriuria|urocultura positiva|queixa urinaria|urgencia miccional|nicturia/, 30,
       'Diferenciar frequência urinária isolada, bacteriúria assintomática e sintomas de ITU. Em caso de disúria, colher urocultura antes do antibiótico se possível. Febre, dor lombar com sintomas urinários ou suspeita de pielonefrite requerem avaliação imediata.',
-      (ig, text) => {
-        if (/bacteriuria assintomatica|urocultura positiva/.test(text) && !/disuria|sintomas urinarios/.test(text)) return 'Na bacteriúria assintomática confirmada, escolher antibiótico pelo antibiograma e repetir a urocultura após o tratamento. A duração depende do esquema escolhido.';
-        if (!/disuria|\bitu\b|infeccao urinaria/.test(text)) return 'Para frequência ou urgência miccional isolada, o quadro orienta avaliar os sintomas associados antes de indicar antibiótico.';
+      (ig, text, context) => {
+        if (/bacteriuria assintomatica/.test(text) && !/disuria|sintomas urinarios/.test(text))
+          return context.ituConfirmed?'Na bacteriúria assintomática confirmada, a escolha segue o antibiograma e o quadro municipal.': '';
+        if (!context.ituConfirmed) return '';
+        if (!Number.isFinite(ig)) return 'Registre a idade gestacional para consultar o esquema aplicável.';
         const first = Number.isFinite(ig) && ig < 36 ? 'Nitrofurantoína 100 mg VO a cada 6 horas por 5 a 7 dias. ' : 'A nitrofurantoína exige conferência da idade gestacional. O fluxograma orienta evitá-la após 36 semanas. ';
         return 'No fluxo de ITU sintomática, as primeiras escolhas são, em ordem: '+first+
           'Cefalexina 500 mg VO a cada 6 horas por 7 dias ou amoxicilina/clavulanato 500/125 mg VO a cada 8 horas por 7 dias. Solicitar urocultura de controle 5 a 7 dias após o fim do tratamento.';
@@ -63,7 +66,7 @@
   }
   function reference(page, label = 'Protocolo de Toledo · p. '+page) {
     const a = node('a',label);
-    a.href = source+'#page='+(page+2);
+    a.href = urlForPage(page);
     a.target = '_blank';
     a.rel = 'noopener';
     return a;
@@ -71,7 +74,7 @@
   function panel(title) {
     const aside = node('aside');
     aside.className = 'pn-2026';
-    aside.append(node('span','Novo protocolo · 2026'),node('h3',title));
+    aside.append(node('span','Pré-natal de Toledo · 5ª edição (2026)'),node('h3',title));
     return aside;
   }
   function row(parent,label,text) {
@@ -80,11 +83,11 @@
     parent.append(p);
   }
   function advice(text, context) {
-    const {ig, alarm, allergies} = context;
+    const {ig, alarm, allergies, hypothesis} = context;
     return rules.filter(([,pattern])=>pattern.test(text)).map(([title,,page,care,scheme,related])=>{
-      const medication = typeof scheme === 'function' ? scheme(ig,text) : scheme;
-      return {title,page,care,related,alarm,
-        medication: alarm ? '' : medication && allergies.trim()
+      const medication = hypothesis||alarm?'':typeof scheme === 'function'?scheme(ig,text,context):scheme;
+      return {title,page,care:alarm?'Priorizar a avaliação e o fluxo de urgência correspondente aos sinais registrados.':care,related,alarm,
+        medication: medication && allergies.trim()
           ? 'Há alergias registradas. Confira compatibilidade no quadro original antes de escolher um esquema.'
           : medication};
     });
@@ -221,9 +224,9 @@
     return '';
   }
   function recordedResults(p,records) {
-    const cpf=normalizarCPF(read(p,'cpf')),birth=read(p,'nasc');
-    const rows=records.flatMap(record=>SeguimentoAPS.resultados(record.dados[prefixOf(record)+'-resultados-vinculados'],cpf,birth));
-    rows.push(...SeguimentoAPS.resultados(read(p,'resultados-vinculados'),cpf,birth));
+    const cpf=normalizarCPF(read(p,'cpf')),birth=read(p,'nasc'),patientId=window.IdentidadePaciente?.contexto(p,true)?.id;
+    const rows=records.flatMap(record=>SeguimentoAPS.resultados(record.dados[prefixOf(record)+'-resultados-vinculados'],cpf,birth,patientId));
+    rows.push(...SeguimentoAPS.resultados(read(p,'resultados-vinculados'),cpf,birth,patientId));
     return new Set(rows.map(SeguimentoAPS.keyOf));
   }
   function requested(p,trimester) {
@@ -374,7 +377,7 @@
     const newRisk=facts.some(f=>f.level==='alto')?'alto':facts.length?'inter':reviewed?'habitual':'';
     const previous=p==='pna'?window.ultimoRiscoPna: null;
     const previousLabel=p==='pna'?riskLabels[previous?.nivel]:read('pnc','risco-reavaliado')||previousRisk(samePregnancy(p));
-    const rows=[node('p',(p==='pna'?'4ª edição (automático)':'Risco no registro anterior ou formulário existente')+' · '+(previousLabel||'Sem registro'))];
+    const rows=p==='pnc'&&previousLabel?[node('p','Referência registrada anteriormente · '+previousLabel)]:[];
     rows.push(node('p','5ª edição · '+(newRisk?riskLabels[newRisk]+' pelos critérios '+(reviewed?'revisados':'já identificados'):'Revise os critérios de 2026 antes de concluir.')));
     if(facts.length)rows.push(listOf([...new Set(facts.map(f=>f.label))]));
     if(race(p)==='Parda'&&(previous?.criterios?.some(f=>/parda/i.test(f.motivo))||p==='pnc'))rows.push(node('p','Diferença em raça/cor: a edição de 2026 retira a autodeclaração parda como critério isolado. Outros fatores continuam valendo.'));
@@ -654,6 +657,6 @@
     }
   }
   const options = rules.map(([title,rx])=>({title,rx}));
-  window.Prenatal2026 = {advice,renderAdvice,options,requested,followup,dating,dateText,confirmedRisk,educationSoap,medicationText,familyText,clear};
+  window.Prenatal2026 = {source,urlForPage,advice,renderAdvice,options,requested,followup,dating,dateText,confirmedRisk,educationSoap,medicationText,familyText,clear};
   document.addEventListener('DOMContentLoaded',mount);
 })();

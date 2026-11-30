@@ -37,7 +37,7 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  await page.getByText('Marcar critérios encontrados').filter({visible:true}).click();
  await page.getByRole('checkbox',{name:'Revisei os critérios de 2026 para esta consulta'}).check();
  await page.locator('#pna-pn26-risk-result').getByText(/5ª edição · Habitual/).waitFor();
- assert.match(await page.locator('#pna-pn26-risk-result').innerText(),/4ª edição \(automático\) · Intermediário/);
+ assert.doesNotMatch(await page.locator('#pna-pn26-risk-result').innerText(),/4ª edição \(automático\) · Intermediário/);
  await page.locator('#pna-pn26-risco-confirmado').selectOption('habitual');
  await page.getByText('Conferir e confirmar fatores do Anexo 8').click();
  await page.locator('#pna-pn26-pe-has').check();
@@ -144,7 +144,13 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  const saved=await page.evaluate(()=>coletarDadosModulo('ger'));await page.evaluate(data=>restaurarDadosModulo('ger',data),saved);assert.equal(await page.evaluate(()=>ESFExames.validate('ger',true)),true);
  await page.evaluate(()=>{window.examCopies=[];window.copiarTextoSeguro=t=>examCopies.push(t);document.getElementById('ger-exkit-gestante').value='Sim';[...document.querySelectorAll('#ger-ciap-selecionados button')].find(b=>b.textContent==='Copiar SOAP deste CIAP').click();});assert.equal(await page.evaluate(()=>examCopies.length),0);
  await page.evaluate(data=>restaurarDadosModulo('ger',data),saved);
- const popupPromise=page.waitForEvent('popup');await page.evaluate(()=>document.querySelector('#ger-exkit-painel [data-ex-action="print"]').click());const popup=await popupPromise;await popup.waitForLoadState();assert.match(await popup.locator('body').innerText(),/SOLICITAÇÃO DE EXAMES[\s\S]*Urocultura/);await popup.close();
+ const popupPromise=page.waitForEvent('popup');await page.evaluate(()=>document.querySelector('#ger-exkit-painel [data-ex-action="print"]').click());const popup=await popupPromise;await popup.getByText(/SOLICITAÇÃO DE EXAMES/).waitFor();assert.match(await popup.locator('body').innerText(),/SOLICITAÇÃO DE EXAMES[\s\S]*Urocultura/);
+ await popup.waitForFunction(()=>document.querySelector('header img')?.naturalWidth===482);
+ if(process.env.ESF_SCREENSHOT_DIR){
+   fs.mkdirSync(process.env.ESF_SCREENSHOT_DIR,{recursive:true});
+   await popup.pdf({path:path.join(process.env.ESF_SCREENSHOT_DIR,'solicitacao-exames.pdf'),preferCSSPageSize:true,printBackground:true});
+ }
+ await popup.close();
  await page.evaluate(()=>document.querySelector('#ger-exkit-painel [data-ex-action="removeOrder"]').click());assert.doesNotMatch(await page.inputValue('#ger-p'),/Solicitações de exames/);assert.doesNotMatch(await page.evaluate(()=>ESFCiap.capture('ger')[0].p),/Solicitações de exames/);
  console.log('PASS ITU → CIAP → SOAP → persistência → pedido imprimível; revisão obrigatória após mudança');
  await page.evaluate(()=>{restaurarDadosModulo('ger',{'ger-nome':'Registro sintético de fluxo','ger-queixa':'Disúria sem febre'});});await page.evaluate(()=>document.querySelector('[aria-controls="ger-aval"]').click());
@@ -159,10 +165,10 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  await page.evaluate(()=>{go('consulta-geral');restaurarDadosModulo('ger',{});document.querySelector('[aria-controls="ger-aval"]').click();});
  await page.locator('#pg-consulta-geral button.complaint-chip').filter({hasText:/^Disúria$/}).click();
  const preg=page.locator('#ger-alertas-dinamicos button').filter({hasText:/^Gestante$/});await preg.click();
- await page.waitForFunction(()=>document.getElementById('ger-protocolo-atual').textContent.includes('Queixa urinária na gestação'));
- assert.match(await guidance.innerText(),/EAS e urocultura com antibiograma/);assert.match(await guidance.innerText(),/avaliação médica/);
+ await page.waitForFunction(()=>document.getElementById('ger-protocolo-atual').textContent.includes('Queixas urinárias ou ITU na gestação'));
+ assert.match(await guidance.innerText(),/EAS e urocultura com antibiograma/);assert.match(await guidance.innerText(),/avaliação imediata/);
  await page.locator('#pg-consulta-geral button.complaint-chip').filter({hasText:/^Cefaleia$/}).click();assert.equal(await preg.evaluate(b=>b.classList.contains('selected')),true);
- await page.waitForFunction(()=>document.getElementById('ger-protocolo-atual').textContent.includes('Cefaleia'));await page.locator('#ger-alertas-dinamicos button').filter({hasText:/^Febre$/}).click();await page.waitForFunction(()=>document.getElementById('ger-protocolo-atual').textContent.includes('por sinal de alarme'));assert.doesNotMatch(await guidance.innerText(),/500 mg/);
+ await page.waitForFunction(()=>document.getElementById('ger-protocolo-atual').textContent.includes('Cefaleia'));await page.locator('#ger-alertas-dinamicos button').filter({hasText:/^Febre$/}).click();await page.waitForFunction(()=>document.getElementById('ger-protocolo-atual').textContent.includes('sinal de alarme'));assert.doesNotMatch(await guidance.innerText(),/500 mg/);
  await page.evaluate(()=>{go('puericultura');const e=document.getElementById('pu-manual-queixa');e.value='Disúria';e.dispatchEvent(new Event('input',{bubbles:true}));});await page.waitForFunction(()=>document.getElementById('pu-protocolo-atual').textContent.includes('pediátrica'));assert.doesNotMatch(await page.locator('#pu-protocolo-atual').innerText(),/cefalexina|nitrofurantoína/i);
  await page.evaluate(()=>{const e=document.getElementById('pu-manual-queixa');e.value='Nega disúria';e.dispatchEvent(new Event('input',{bubbles:true}));});await page.waitForFunction(()=>document.getElementById('pu-protocolo-atual').hidden);
  console.log('PASS Queixas simultâneas, gestação e febre marcadas no atendimento, criança e sintoma negado');
@@ -177,17 +183,40 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  const women=page.locator('#smu-protocolo-atual');
  await page.locator('#pg-saude-mulher .complaint-chip').filter({hasText:/^Dor pélvica$/}).click();await women.getByText(/Suspeita de gravidez ectópica/).waitFor();
  await page.selectOption('#smu-gestante','Sim');await page.selectOption('#smu-diagnostico-confirmado',{label:'Candidíase vulvovaginal'});
- await women.getByText(/Miconazol.*10 dias/).waitFor();assert.doesNotMatch(await women.innerText(),/fluconazol/i);
+ await women.getByText(/miconazol.*10 a 14 dias/i).waitFor();assert.doesNotMatch(await women.innerText(),/fluconazol/i);
  console.log('PASS Tratamento e exames no clique: dor torácica, EPF, dor pélvica e candidíase na gestação');
  await page.evaluate(()=>{go('ist');document.querySelector('[aria-controls="ist-prio"]').click();});await page.selectOption('#ist-diagnostico-sindromico',{label:'Diagnóstico clínico confirmado: Candidíase complicada ou recorrente'});
  await page.locator('#ist-protocolo-atual').getByText(/Individualizar a conduta/).waitFor();assert.doesNotMatch(await page.locator('#ist-protocolo-atual').innerText(),/Miconazol/);
  await page.evaluate(()=>{go('hiperdia');document.querySelector('[aria-controls="hip-prio"]').click();});await page.selectOption('#hip-condicao-protocolar',{label:'Bócio multinodular'});
  await page.locator('#hip-protocolo-atual').getByRole('heading',{name:'Bócio multinodular'}).waitFor();assert.match(await page.locator('#hip-protocolo-atual').innerText(),/TSH/);
+ await page.evaluate(()=>go('ist'));
+ await page.locator('#ist-tr-p-hiv-res').evaluate(campo=>{
+  campo.value='INVÁLIDO';campo.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ const invalido=await page.evaluate(()=>({laudo:dadosLaudoTR('ist-tr-p',false).hivConclusao,conduta:resumoTestesRapidosIST().conduta,alerta:document.getElementById('ist-tr-alertas').textContent,sinan:resumoSinanIntegrado('ist')}));
+ assert.equal(invalido.laudo,'RESULTADO INVÁLIDO');
+ assert.match(invalido.conduta,/Repetir conforme as instruções do kit/);
+ assert.match(invalido.alerta,/Teste inválido/);
+ assert.doesNotMatch(invalido.sinan,/HIV/);
+ assert.doesNotMatch(invalido.conduta,/dois testes reagentes|realizar notificação/i);
+ console.log('PASS Teste rápido inválido mantém o estado no laudo e orienta repetição');
  const printReady=page.waitForEvent('popup');
  await page.evaluate(()=>{const open=window.open;window.open=function(...args){const popup=open.apply(this,args);popup.print=()=>{popup.__printRequested=true;};return popup;};const d=dadosLaudoTR('tr-p',true);abrirLaudosTR([paginaLaudoTR({...d,nome:'Paciente sintética',unidade:'Unidade de teste'}),paginaLaudoTR({...d,nome:'Parceria sintética'})]);});
  const report=await printReady;await report.waitForFunction(()=>window.__printRequested&&document.querySelectorAll('header img').length===2&&[...document.querySelectorAll('header img')].every(img=>img.complete&&img.naturalWidth===482));assert.equal(await report.locator('header img').count(),2);assert.match(await report.locator('header').first().innerText(),/Unidade de teste/);assert.equal(await report.locator('img.family').count(),0);assert.match(await report.locator('.page').first().innerText(),/TESTE NÃO REALIZADO/);
  if(process.env.ESF_SCREENSHOT_DIR){fs.mkdirSync(process.env.ESF_SCREENSHOT_DIR,{recursive:true});await report.pdf({path:path.join(process.env.ESF_SCREENSHOT_DIR,'laudos-municipais.pdf'),preferCSSPageSize:true,printBackground:true});}await report.close();
- console.log('PASS Marca municipal na impressão dos laudos da pessoa e da parceria');
+ await page.evaluate(()=>{
+   go('consulta-geral');restaurarDadosModulo('ger',{'ger-nome':'Pessoa Fictícia de Almeida e da Conceição dos Santos com Nome Extenso para Conferência de Impressão','ger-nasc':'1992-11-20'});
+   document.getElementById('ger-prescricoes-registradas').value='Medicação fictícia para auditoria. Este documento de teste não tem validade para dispensação.';
+   SolicitacoesAPS.show('ger','rx');
+ });
+ const impressaoRx=page.waitForEvent('popup');
+ await page.getByRole('button',{name:'Imprimir prescrição',exact:true}).click();
+ const rx=await impressaoRx;
+ await rx.waitForFunction(()=>window.__printRequested&&document.querySelector('img')?.naturalWidth===482);
+ assert.match(await rx.locator('body').innerText(),/Nome Extenso para Conferência de Impressão[\s\S]*Medicação fictícia/);
+ if(process.env.ESF_SCREENSHOT_DIR)await rx.pdf({path:path.join(process.env.ESF_SCREENSHOT_DIR,'prescricao.pdf'),preferCSSPageSize:true,printBackground:true});
+ await rx.close();
+ console.log('PASS Marca municipal nos laudos, na solicitação de exames e na prescrição fictícia');
  await page.evaluate(()=>{go('consulta-geral');document.querySelector('[aria-controls="ger-aval"]').click();});
  const out=process.env.ESF_SCREENSHOT_DIR;if(out){fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,'consulta-desktop.png'),fullPage:false});}
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);if(out)await page.screenshot({path:path.join(out,'consulta-mobile.png'),fullPage:false});

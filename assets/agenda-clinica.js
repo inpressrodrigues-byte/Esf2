@@ -80,10 +80,14 @@
   function encounter(row,type){
     const cfg=MODULOS_ATENDIMENTO[type],scope=escopoDadosClinicos();
     if(!cfg||!moduloAtivo(cfg.page)||!scope.permitido||(!scope.municipal&&scope.unidade!==row.unidade))return;
-    const p=cfg.prefix,pac=carregarPacientes()[row.cpf]||{},dados={};
-    for(const [k,id] of Object.entries(CAMPOS_PACIENTE[p]||{}))if(pac[k])dados[id]=pac[k];
-    dados[cfg.cpf]=formatarCPF(row.cpf);dados[cfg.nome]=row.pacientes?.nome||pac.nome||'';
-    dados[p+'-triagem-agenda']=JSON.stringify({id:row.id,cpf:row.cpf,unidade:row.unidade,em:row.triado_em,medidas:row.triagem});
+    const p=cfg.prefix,registro=row.paciente_id&&row.identidade;
+    if(row.paciente_id&&!registro){showToast('Cadastro interno indisponível para esta agenda.');return;}
+    const cpf=registro?.cpf||row.cpf||'';
+    const pac=registro?{...registro,nasc:registro.nascimento,cpf}:carregarPacientes()[cpf]||{};
+    const dados=valoresIdentificacaoPaciente(p,pac);
+    dados[cfg.cpf]=formatarCPF(cpf);dados[cfg.nome]=registro?.nome||row.pacientes?.nome||pac.nome||'';
+    if(registro)dados[p+'-identidade']=JSON.stringify({id:row.paciente_id,unidade:row.unidade,cpf,escopo:scope.chave});
+    dados[p+'-triagem-agenda']=JSON.stringify({id:row.id,cpf:row.cpf||'',paciente_id:row.paciente_id||'',unidade:row.unidade,em:row.triado_em,autor:row.triado_por||'',profissional:row.triado_profissional||'',origem:'Acolhimento da UBS',medidas:row.triagem});
     const tri=row.triagem||{};
     for(const key of ['fc','fr','temp','spo2'])if(tri[key])dados[p+'-'+key]=tri[key];
     if(tri.pas&&tri.pad)dados[p+(p==='hip'?'-pa-atual':'-pa')]=tri.pas+'/'+tri.pad;
@@ -92,42 +96,75 @@
     const page=document.getElementById('pg-'+cfg.page);page.querySelectorAll('.ux-draft-prompt').forEach(x=>x.remove());
     const draft=window.ESFUsability?.readAppointmentDraft(page,row);
     if(draft){
-      const triagem=dados[p+'-triagem-agenda'];
+      const triagem=dados[p+'-triagem-agenda'],identity=dados[p+'-identidade'];
       Object.assign(dados,draft.values,{__interface:draft.interface,[p+'-triagem-agenda']:triagem});
+      if(registro){dados[p+'-identidade']=identity;dados[cfg.cpf]=formatarCPF(cpf);}
       try{dados.__ciap2=JSON.parse(draft.values[p+'-ciap-registro']||'[]');}catch{}
     }
     restaurarDadosModulo(p,dados);
+    sugerirIdentificacaoProfissional(p);
     if(draft)window.ESFUsability.markAppointmentResumed(page,draft);
     else document.getElementById(cfg.nome)?.dispatchEvent(new Event('input',{bubbles:true}));
     renderEncounter(p);
   }
-  function renderEncounter(p){
-    const store=document.getElementById(p+'-triagem-agenda'),out=document.getElementById(p+'-triagem-resumo');if(!store||!out)return;
-    let data;try{data=JSON.parse(store.value);}catch{}
+  function registroTriagem(p){
+    let data;try{data=JSON.parse(document.getElementById(p+'-triagem-agenda')?.value);}catch{}
     const scope=escopoDadosClinicos();
-    out.hidden=!data||data.cpf!==normalizarCPF(document.getElementById(p+'-cpf')?.value)||!scope.permitido||!scope.municipal&&scope.unidade!==data.unidade;
-    const timestamp=Date.parse(data?.em);
-    out.textContent=out.hidden?'':['Triagem',Number.isFinite(timestamp)?new Date(timestamp).toLocaleString('pt-BR'):'',summary({triagem:data.medidas})].filter(Boolean).join(' · ');
-    if(!out.hidden&&data.id&&_sb){
+    if(!data||!scope.permitido||(!scope.municipal&&scope.unidade!==data.unidade))return null;
+    const samePatient=data.paciente_id
+      ?window.IdentidadePaciente?.contexto(p,true)?.id===data.paciente_id
+      :!!data.cpf&&data.cpf===normalizarCPF(document.getElementById(p+'-cpf')?.value);
+    return samePatient?data:null;
+  }
+  function triagemSoap(p){
+    const data=registroTriagem(p);
+    const medidas=summary({triagem:data?.medidas});
+    if(!data||!medidas)return [];
+    const instant=new Date(data.em);
+    const when=data.em&&Number.isFinite(instant.getTime())?instant.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'Data e hora não registradas';
+    const fields={pas:null,pad:null,fc:p+'-fc',fr:p+'-fr',temp:p+'-temp',spo2:document.getElementById(p+'-sat')?p+'-sat':p+'-spo2'};
+    const diferencas=measurements.filter(([k])=>{
+      if(!fields[k]||!data.medidas[k])return false;
+      const current=document.getElementById(fields[k])?.value.trim().replace(',','.');
+      return Boolean(current)&&Number(current)!==Number(data.medidas[k]);
+    }).map(([k,label,unit])=>label+' '+document.getElementById(fields[k]).value.trim()+' '+unit);
+    const pa=document.getElementById(p+(p==='hip'?'-pa-atual':'-pa'))?.value.trim();
+    if(pa&&data.medidas.pas&&data.medidas.pad&&pa.replace(/\s+/g,'').replace('x','/')!==data.medidas.pas+'/'+data.medidas.pad)diferencas.unshift('PA '+pa+' mmHg');
+    return [[when,data.profissional||'Profissional não informado no registro',medidas].join(' · '),
+      diferencas.length?'Medidas diferentes registradas na consulta: '+diferencas.join(' · '):''].filter(Boolean);
+  }
+  function renderEncounter(p){
+    const out=document.getElementById(p+'-triagem-resumo'),caller=document.getElementById(p+'-triagem-chamador');
+    if(!out||!caller)return;
+    const data=registroTriagem(p);
+    out.hidden=!data;
+    out.textContent=data?['Triagem',...triagemSoap(p).slice(0,1)].filter(Boolean).join(' · '):'';
+    caller.replaceChildren();
+    caller.hidden=out.hidden||!data?.id||!_sb;
+    if(!caller.hidden){
       const call=el('button','Chamar paciente');call.type='button';call.className='btn btn-s';
       call.onclick=async()=>{
         call.disabled=true;const scope=escopoDadosClinicos().chave;
         try{
-          const r=await _sb.from('agenda_ubs').select('id,estado,versao,unidade,profissional').eq('id',data.id).eq('cpf',data.cpf).eq('unidade',data.unidade).maybeSingle();
+          const query=_sb.from('agenda_ubs').select('id,estado,versao,unidade,profissional').eq('id',data.id).eq('unidade',data.unidade);
+          const r=await (data.paciente_id?query.eq('paciente_id',data.paciente_id):query.eq('cpf',data.cpf)).maybeSingle();
           if(!call.isConnected||scope!==escopoDadosClinicos().chave)return;
           if(r.error||!r.data||r.data.estado!=='Em atendimento'){showToast('A chamada está disponível durante o atendimento na fila.');return;}
-          call.remove();ChamadorAPS.caller(r.data,data.unidade,out);out.lastElementChild.open=true;
+          const controls=ChamadorAPS.caller(r.data,data.unidade,caller);
+          if(controls){call.remove();controls.open=true;}
         }catch{if(call.isConnected)showToast('Não foi possível consultar a fila.');}finally{call.disabled=false;}
-      };out.append(call);
+      };caller.append(call);
     }
   }
   document.addEventListener('DOMContentLoaded',()=>{
     for(const cfg of Object.values(MODULOS_ATENDIMENTO)){
       const page=document.getElementById('pg-'+cfg.page),tabs=page?.querySelector('.tabs');if(!tabs)continue;
-      const store=el('textarea'),out=el('div');store.hidden=true;store.className='aps-new';store.id=cfg.prefix+'-triagem-agenda';
-      out.id=cfg.prefix+'-triagem-resumo';out.className='alert alert-i';out.hidden=true;tabs.before(store,out);
+      const store=el('textarea'),out=el('div'),caller=el('div');
+      store.hidden=true;store.className='aps-new';store.id=cfg.prefix+'-triagem-agenda';
+      out.id=cfg.prefix+'-triagem-resumo';out.className='alert alert-i';out.hidden=true;
+      caller.id=cfg.prefix+'-triagem-chamador';caller.className='brow';caller.hidden=true;tabs.before(store,out,caller);
       const cpf=document.getElementById(cfg.cpf);cpf?.addEventListener('input',()=>{if(store.value){renderEncounter(cfg.prefix);if(out.hidden)store.value='';}});
     }
   });
-  window.AgendaClinica={slots,clock,picker,availability,triage,summary,encounter,renderEncounter};
+  window.AgendaClinica={slots,clock,picker,availability,triage,summary,encounter,renderEncounter,triagemSoap};
 })();

@@ -1,10 +1,46 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {PGlite}=require('@electric-sql/pglite');
 const sql=fs.readFileSync(path.join(__dirname,'../supabase/repairs/autorizar-ia-proprietario.sql'),'utf8');
+const anonymousAccessMigration=fs.readFileSync(path.join(__dirname,'../supabase/migrations/20261128204322_restringir_funcoes_anonimas.sql'),'utf8');
 const owner='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002';
 let db,create;
 test.before(async()=>{db=await PGlite.create();create=(await import('../supabase/functions/clever-processor/handler.mjs')).createCleverProcessor;});
 test.after(async()=>{await db.close();});
+test('PostgreSQL: restringe auxiliares anônimos, mantém perfil autenticado e chamador',async()=>{
+  const fixture=await PGlite.create();
+  try {
+    await fixture.exec(`
+      CREATE ROLE anon;
+      CREATE ROLE authenticated;
+      CREATE ROLE service_role;
+      CREATE TABLE public.perfis (ativo boolean);
+      INSERT INTO public.perfis VALUES (true);
+      ALTER TABLE public.perfis ENABLE ROW LEVEL SECURITY;
+      GRANT SELECT ON public.perfis TO anon, authenticated;
+      CREATE FUNCTION public.is_active_user(uuid) RETURNS boolean
+        LANGUAGE sql SECURITY DEFINER AS 'select true';
+      GRANT EXECUTE ON FUNCTION public.is_active_user(uuid) TO anon;
+      CREATE POLICY "usuario le proprio perfil" ON public.perfis FOR SELECT
+        USING (public.is_active_user(null::uuid));
+      CREATE FUNCTION public.agenda_painel_ler(uuid) RETURNS jsonb
+        LANGUAGE sql AS 'select null::jsonb';
+      REVOKE EXECUTE ON FUNCTION public.agenda_painel_ler(uuid) FROM public;
+      GRANT EXECUTE ON FUNCTION public.agenda_painel_ler(uuid) TO anon;
+    `);
+    await fixture.exec(anonymousAccessMigration);
+    await fixture.exec(anonymousAccessMigration);
+    const {rows} = await fixture.query(`SELECT
+      has_function_privilege('anon','public.is_active_user(uuid)','execute') AS anon,
+      has_function_privilege('authenticated','public.is_active_user(uuid)','execute') AS authenticated,
+      has_function_privilege('service_role','public.is_active_user(uuid)','execute') AS service_role,
+      has_function_privilege('anon','public.agenda_painel_ler(uuid)','execute') AS painel`);
+    assert.deepEqual(rows,[{anon:false,authenticated:true,service_role:true,painel:true}]);
+    await fixture.exec('SET ROLE anon');
+    assert.deepEqual((await fixture.query('SELECT ativo FROM public.perfis')).rows,[]);
+    await fixture.exec('SET ROLE authenticated');
+    assert.deepEqual((await fixture.query('SELECT ativo FROM public.perfis')).rows,[{ativo:true}]);
+  } finally {await fixture.close();}
+});
 async function setup({confirmed=true,profile=true,permissions={usar_ia_soap:false,ver_admin:false,unidade_escopo:'Unidade fictícia'},columnType='jsonb'}={}){
  await db.exec(`drop table if exists public.perfis; drop schema if exists auth cascade;
  create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
@@ -47,6 +83,7 @@ test('Reparo e API: 403 vira geração autorizada só para a conta corrigida',as
   const userId=options.headers.Authorization==='Bearer owner-session'?owner:other;
   if(url.includes('/auth/v1/'))return Response.json({id:userId});
   if(url.includes('/perfis?'))return Response.json((await db.query('select permissoes from public.perfis where user_id=$1',[userId])).rows);
+  if(url.includes('/profiles?'))return Response.json([{ativo:true,blocked:false}]);
   if(url.includes('/rpc/'))return Response.json(true);
   providerCalls++;return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'S: Teste fictício. O: Não avaliado. A: Teste. P: Revisar.'}]}}]});
  }});

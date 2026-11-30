@@ -89,6 +89,25 @@ async function test(){
     assert.match(await page.inputValue('#pna-soap-p'),/Plano revisto após o atendimento/);
     assert.doesNotMatch(await page.inputValue('#pna-soap-p'),/Retorno pactuado para conferência/);
 
+    const planoManual=page.locator('#pna-soap-p');
+    if(!await planoManual.isVisible())await page.locator('#ux-primary').click();
+    await planoManual.fill('P: Plano manual fictício que precisa ser preservado.');
+    page.once('dialog',dialog=>dialog.dismiss());
+    await page.evaluate(()=>quickGerarSoap());
+    assert.match(await planoManual.inputValue(),/Plano manual fictício/);
+    const copy=await page.evaluate(()=>{
+      document.getElementById('pna-manual-conduta').value='Orientação adicional fictícia.';
+      SOAPEtapas.syncRecord('pna');
+      return {interno:val('pna-soap-p'),texto:textoSoapAtual(false)};
+    });
+    assert.match(copy.interno,/\[Plano em texto livre\]/);
+    assert.match(copy.texto,/Plano manual fictício[\s\S]*Orientação adicional fictícia/);
+    assert.doesNotMatch(copy.texto,/\[Plano em texto livre\]|\[Fim:/);
+    page.once('dialog',dialog=>dialog.accept());
+    await page.evaluate(()=>quickGerarSoap());
+    assert.doesNotMatch(await planoManual.inputValue(),/Plano manual fictício/);
+    console.log('PASS Regeneração pede confirmação para texto manual e exportação omite marcadores internos');
+
     for(const route of ['pn-consulta','puericultura','preventivo','idoso','saude-mental','saude-mulher','consulta-geral','hiperdia','feridas','puerperio','ist','visita-domiciliar']){
       await page.evaluate(id=>go(id),route);
       assert.equal(await page.getByRole('tablist',{name:'Etapas do SOAP'}).getByRole('tab').count(),4);
@@ -97,8 +116,13 @@ async function test(){
         assert.equal(await tab(name).getAttribute('aria-selected'),'true');
       }
     }
-    await page.setViewportSize({width:360,height:800});
-    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    for(const [width,height] of [[1366,768],[1366,900],[1920,1080],[360,800]]){
+      await page.setViewportSize({width,height});
+      for(const route of ['agenda','pn-abertura','consulta-geral','puericultura','hiperdia']){
+        await page.evaluate(id=>go(id),route);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,route+' em '+width+'x'+height);
+      }
+    }
     assert.deepEqual(errors,[]);
     console.log('PASS SOAP em quatro guias; pré-natal, CIAP-2, registro e restauração das orientações, 13 módulos e tela móvel');
   }finally{

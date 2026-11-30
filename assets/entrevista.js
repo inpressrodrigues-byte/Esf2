@@ -6,6 +6,15 @@
     estado_civil:'Estado civil',ocupacao:'Profissão / ocupação',escolaridade:'Escolaridade',
     raca:'Raça/cor ou etnia autodeclarada',naturalidade:'Naturalidade',religiao:'Religião, se desejar informar'
   };
+  function campoCadastro(mapa,chave,id,rotulo,ancora){
+    const existente=porId(mapa[chave]||id);
+    if(existente){mapa[chave]=existente.id;existente.dataset.cadastral='1';return;}
+    if(!ancora)return;
+    const grupo=document.createElement('div'),label=document.createElement('label'),campo=document.createElement('input');
+    grupo.className='f';label.htmlFor=id;label.textContent=rotulo;
+    campo.id=id;campo.className='aps-new';campo.dataset.cadastral='1';campo.dataset.identificacaoComplementar='1';
+    grupo.append(label,campo);ancora.after(grupo);mapa[chave]=id;
+  }
   function complemento(alvo,titulo,campos){
     if(!campos.length)return;
     const bloco=document.createElement('details'),resumo=document.createElement('summary');
@@ -28,12 +37,26 @@
       legado.textContent=antigo&&!val(p+'-logradouro')?'Residência cadastrada: '+antigo:'';
     }
     const saida=porId(p+'-idade-entrevista');if(!saida)return;
-    const d=calcAgeDetail(val(p+'-nasc'),val(p+'-data-hora').slice(0,10));
-    saida.textContent=d?(d.y===0?d.totalM+' meses':d.y===1?'1 ano':d.y+' anos'):'';
+    const data=val(p+'-data')||val(p+'-data-hora').slice(0,10);
+    const d=calcAgeDetail(val(p+'-nasc'),data);
+    if(!d){saida.textContent='';return;}
+    const [idade,unidade]=d.totalM===0?[d.totalDias,'dia']:d.y===0?[d.totalM,'mês']:[d.y,'ano'];
+    saida.textContent=idade+' '+(idade===1?unidade:unidade==='mês'?'meses':unidade+'s');
   }
   function montar(){
     CAMPOS_PACIENTE.pna.estado_civil='pna-estcivil';
     for(const [p,mapa] of Object.entries(CAMPOS_PACIENTE)){
+      const nome=porId(mapa.nome)?.closest('.f'),nasc=porId(mapa.nasc);
+      campoCadastro(mapa,'nome_social',p+'-nome-social','Nome social',nome);
+      campoCadastro(mapa,'acs',p+'-acs','ACS responsável',porId(mapa.microarea)?.closest('.f')||porId(mapa.nome_social)?.closest('.f'));
+      if(nasc&&!porId(p+'-idade')){
+        const idade=document.createElement('small');
+        idade.id=p+'-idade-entrevista';idade.setAttribute('aria-live','polite');nasc.after(idade);
+        for(const el of [nasc,porId(p+'-data'),porId(p+'-data-hora')].filter(Boolean)){
+          el.addEventListener('input',()=>atualizar(p));
+        }
+        atualizar(p);
+      }
       for(const k of ['cep','logradouro','numero','complemento','bairro','municipio','uf']){
         if(!mapa[k]&&porId(p+'-'+k))mapa[k]=p+'-'+k;
       }
@@ -50,11 +73,9 @@
       }
       complemento(card,'Dados pessoais da entrevista',campos);
     }
-    const nasc=porId('smu-nasc'),saida=document.createElement('small');
-    saida.id='smu-idade-entrevista';saida.setAttribute('aria-live','polite');nasc.after(saida);
     const endereco=porId('smu-logradouro'),legado=document.createElement('small');
     legado.id='smu-endereco-legado';endereco.after(legado);
-    for(const el of [nasc,porId('smu-data-hora'),endereco])el.addEventListener('input',()=>atualizar('smu'));
+    endereco.addEventListener('input',()=>atualizar('smu'));
     atualizar('smu');
     const q=porId('smu-queixa-principal');
     q.placeholder='Registre como a paciente descreve o motivo da consulta.';

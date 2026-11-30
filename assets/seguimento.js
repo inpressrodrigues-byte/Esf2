@@ -19,15 +19,17 @@
   function parse(value) {
     try { return JSON.parse(value); } catch { return null; }
   }
-  function resultados(raw, cpf, nasc) {
+  const identityOf = p => window.IdentidadePaciente?.contexto(p, true)?.id || '';
+  function resultados(raw, cpf, nasc, patientId='') {
     const rows = parse(raw);
-    if (!Array.isArray(rows) || cpf.length !== 11) return [];
-    return rows.filter(r => r && r.cpf === cpf && (!nasc || !r.nasc || r.nasc === nasc)
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(r => r && (r.paciente_id ? r.paciente_id === patientId : cpf.length === 11 && r.cpf === cpf)
+      && (!nasc || !r.nasc || r.nasc === nasc)
       && ['origem','confirmadoEm','exameId','nome','data','resultado'].every(k => typeof r[k] === 'string' && r[k].trim()));
   }
   function atuais(p) {
     return temPermissao('ver_historico') && escopoDadosClinicos().permitido
-      ? resultados(read(p, 'resultados-vinculados'), normalizarCPF(read(p, 'cpf')), read(p, 'nasc')) : [];
+      ? resultados(read(p, 'resultados-vinculados'), normalizarCPF(read(p, 'cpf')), read(p, 'nasc'), identityOf(p)) : [];
   }
   function removerBloco(objective) {
     if (objective.value.includes(openMarker))
@@ -49,7 +51,7 @@
   function pedidos(records) {
     const orders = new Map();
     for (const record of records) {
-      const p = MODULOS_ATENDIMENTO[record.tipo].prefix, order = parse(record.dados[p + '-exkit-order']);
+      const p = MODULOS_ATENDIMENTO[record.tipo]?.prefix, order = p && parse(record.dados?.[p + '-exkit-order']);
       if (!record.id || !order?.confirmedAt || !Array.isArray(order.items)) continue;
       const dataPedido = (record.dados[p + '-data'] || record.dados[p + '-data-hora'] || order.confirmedAt).slice(0, 10);
       for (const item of order.items) {
@@ -77,17 +79,17 @@
       history.before(box, store);
     }
     sincronizarSoap(p);
-    const cpf = normalizarCPF(read(p, 'cpf')), nasc = read(p, 'nasc'), scope = escopoDadosClinicos().chave;
+    const cpf = normalizarCPF(read(p, 'cpf')), nasc = read(p, 'nasc'), scope = escopoDadosClinicos().chave, patientId=identityOf(p);
     const orders = pedidos(records), saved = new Map(), current = atuais(p);
     for (const record of records) {
       const q = MODULOS_ATENDIMENTO[record.tipo].prefix;
-      for (const row of resultados(record.dados[q + '-resultados-vinculados'], cpf, nasc)) {
+      for (const row of resultados(record.dados[q + '-resultados-vinculados'], cpf, nasc, patientId)) {
         if (!saved.has(keyOf(row))) saved.set(keyOf(row), row);
       }
     }
     const reviewed = new Set([...saved.keys(), ...current.map(keyOf)]);
     const pending = [...orders].filter(([key]) => !reviewed.has(key));
-    const identity = JSON.stringify([scope, cpf, nasc, ATENDIMENTO_EM_EDICAO]);
+    const identity = JSON.stringify([scope, cpf, nasc, patientId, ATENDIMENTO_EM_EDICAO]);
     const stamp = JSON.stringify([identity, pending, [...saved], current]);
     if (box._stamp === stamp) return;
     if (box._identity !== identity) box.open = false;
@@ -96,7 +98,7 @@
     if (box.hidden) return;
     box.append(element('summary', 'Exames do paciente · ' + pending.length + ' a revisar'));
     const samePatient = () => scope === escopoDadosClinicos().chave && cpf === normalizarCPF(read(p,'cpf'))
-      && nasc === read(p,'nasc') && temPermissao('ver_historico');
+      && nasc === read(p,'nasc') && identityOf(p)===patientId && temPermissao('ver_historico');
     if (pending.length) {
       const select = element('select'), date = element('input'), result = element('textarea');
       for (const [key, row] of pending) {
@@ -111,10 +113,10 @@
         if (!samePatient()) return FluxoAPS.historico(p);
         const recordsNow = FluxoAPS.registros(p), row = pedidos(recordsNow).get(select.value);
         if (!row || atuais(p).some(r => keyOf(r) === select.value) || recordsNow.some(a =>
-          resultados(a.dados[MODULOS_ATENDIMENTO[a.tipo].prefix + '-resultados-vinculados'], cpf, nasc).some(r => keyOf(r) === select.value))) return FluxoAPS.historico(p);
+          resultados(a.dados[MODULOS_ATENDIMENTO[a.tipo].prefix + '-resultados-vinculados'], cpf, nasc, patientId).some(r => keyOf(r) === select.value))) return FluxoAPS.historico(p);
         if (!date.value || !date.validity.valid) {date.focus(); return showToast('Confira a data de realização do exame.');}
         if (!result.value.trim()) {result.focus(); return showToast('Informe o resultado descrito no laudo.');}
-        registrar(p, [...atuais(p), {...row, cpf, nasc, data:date.value, resultado:result.value.trim()}]);
+        registrar(p, [...atuais(p), {...row, cpf, nasc, ...(patientId?{paciente_id:patientId}:{}), data:date.value, resultado:result.value.trim()}]);
         box.querySelector('summary').focus();
       });
       function datas() {
@@ -139,11 +141,12 @@
       box.append(details);
     }
   }
-  function pendentes(records,cpf,nasc){
-    const valid=records.filter(a=>MODULOS_ATENDIMENTO[a.tipo]&&a.dados&&normalizarCPF(a.cpf)===cpf
+  function pendentes(records,cpf,nasc,patientId=''){
+    const valid=records.filter(a=>MODULOS_ATENDIMENTO[a.tipo]&&a.dados&&
+      ((patientId&&a.paciente_id===patientId)||(cpf.length===11&&normalizarCPF(a.cpf)===cpf))
       &&(!nasc||!a.dados[MODULOS_ATENDIMENTO[a.tipo].prefix+'-nasc']||a.dados[MODULOS_ATENDIMENTO[a.tipo].prefix+'-nasc']===nasc));
     const orders=pedidos(valid);
-    for(const a of valid)for(const row of resultados(a.dados[MODULOS_ATENDIMENTO[a.tipo].prefix+'-resultados-vinculados'],cpf,nasc))orders.delete(keyOf(row));
+    for(const a of valid)for(const row of resultados(a.dados[MODULOS_ATENDIMENTO[a.tipo].prefix+'-resultados-vinculados'],cpf,nasc,patientId))orders.delete(keyOf(row));
     return [...orders.values()].map(r=>r.nome+' · '+formatDate(r.dataPedido));
   }
   window.SeguimentoAPS = {mostrar, sincronizarSoap, removerBloco,pendentes,pedidos,resultados,keyOf};
