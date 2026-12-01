@@ -312,3 +312,17 @@ body.ux-prumo[data-surface=light]{color-scheme:light}
 .ux-prumo #toast { pointer-events:none; }
 
 #auth-preview-acoes .auth-btn { display:block; text-align:center; text-decoration:none; }
+
+.agenda-calendario { display:grid; gap:5px; }
+.agenda-calendario-mes { grid-template-columns:repeat(7,minmax(0,1fr)); }
+.agenda-calendario-mes > span { text-align:center; color:var(--tx2); font-size:11px; }
+.agenda-calendario .agenda-calendario-dia {
+  display:grid; min-width:0; padding:6px; text-align:left; gap:2px; overflow-wrap:anywhere;
+}
+.agenda-calendario-dia small { font-size:11px; color:var(--tx2); }
+.agenda-calendario-dia[aria-current="date"] { border-color:var(--green); background:var(--gbg); }
+@media(max-width:480px) {
+  .agenda-calendario-mes { gap:2px; }
+  .agenda-calendario-mes .agenda-calendario-dia { padding:3px; }
+  .agenda-calendario-mes .agenda-calendario-dia small { font-size:10px; }
+}

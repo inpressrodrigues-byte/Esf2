@@ -26,7 +26,23 @@
     else if(type!=='textarea')c.type=type;
     if(key)c.id='eq-'+key;l.append(c);parent.append(l);return c;
   }
-  function today(){return new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'});}
+  const calendarDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'});
+  function today(){return calendarDay.format(new Date());}
+  const civil=value=>new Date(value+'T12:00:00Z');
+  const iso=date=>date.toISOString().slice(0,10);
+  function advance(value,delta){
+    const date=civil(value);
+    date.setUTCDate(date.getUTCDate()+delta);
+    return iso(date);
+  }
+  function monthStart(value,delta=0){
+    const date=civil(value);
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth()+delta);
+    return iso(date);
+  }
+  const calendarModes=['Semana','Mês'];
+  const agendaModes=['Agenda e fila','Lista da agenda',...calendarModes];
   function limpar(){retomar=null;generation++;sequence++;clearInterval(timer);host()?.replaceChildren();}
   const active=(g,scope)=>g===generation&&document.getElementById('pg-equipe')?.classList.contains('on')
     && temPermissao('ver_historico')&&escopoDadosClinicos().chave===scope;
@@ -42,12 +58,18 @@
     const unidades=s.municipal?(window.ESFUnidadesToledo?.unidades||[]).map(u=>u.nome):[s.unidade];
     const unit=field(toolbar,'UBS','', 'unidade',unidades);
     if(s.unidade&&unidades.includes(s.unidade))unit.value=s.unidade;
-    const mode=field(toolbar,'Exibir','','visao',['Agenda e fila','Aguardando vaga','Cuidado compartilhado','Vacinação','Retornos de vacina','Atividades coletivas','Imóveis','Produção']);
+    const mode=field(toolbar,'Exibir','','visao',[...agendaModes,'Aguardando vaga','Cuidado compartilhado','Vacinação','Retornos de vacina','Atividades coletivas','Imóveis','Produção']);
     const day=field(toolbar,'Dia','date','dia');day.value=today();
     const dates=node('div');dates.className='agenda-datas';
-    const shift=delta=>{if(!delta)day.value=today();else{const date=new Date((day.value||today())+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+delta);day.value=date.toISOString().slice(0,10);}refresh();};
-    dates.append(btn('Dia anterior',()=>shift(-1)),btn('Hoje',()=>shift(0)),btn('Próximo dia',()=>shift(1)));day.parentElement.after(dates);
+    const shift=delta=>{
+      const anchor=day.value||today();
+      day.value=!delta?today():mode.value==='Mês'?monthStart(anchor,delta):advance(anchor,delta*(mode.value==='Semana'?7:1));
+      refresh();
+    };
+    const previous=btn('Dia anterior',()=>shift(-1)),nextDate=btn('Próximo dia',()=>shift(1));
+    dates.append(previous,btn('Hoje',()=>shift(0)),nextDate);day.parentElement.after(dates);
     const professional=field(toolbar,'Profissional da agenda','','profissional',['Todos os profissionais']);
+    professional.options[0].value='';
     const search=field(toolbar,'Buscar por nome, CPF, responsável ou descrição','search','busca');
     const actions=node('div');actions.className='agenda-datas';
     function abrirEntrada(estado){
@@ -60,7 +82,8 @@
     toolbar.append(actions);
     const state=node('p');state.setAttribute('role','status');
     const entry=node('details'),list=node('div');entry.className='card';list.className='card';root.append(toolbar,entry,state,list);
-    let rows=[],vagasDia=[],patients={},viewKey='',writeLock=false,segment='Em aberto',preencherPaciente;
+    let rows=[],vagasDia=[],patients={},viewKey='',writeLock=false,segment='Em aberto',preencherPaciente,calendar=null;
+    const identidadeCompativel=new Map();
     const current=()=>active(g,s.chave);
     const filterKey=()=>JSON.stringify([unit.value,mode.value,day.value]);
     function patientName(cpf,row){return row?.identidade?.nome||row?.pacientes?.nome||patients[cpf]?.nome||cpf||'Cadastro indisponível';}
@@ -75,13 +98,14 @@
         onOk?.();if(!current())return;state.textContent='Registro salvo.';await refresh(false);
       } catch(e) {
         if(current()&&key===filterKey())state.textContent=e.code==='23505'?'Este horário já está reservado ou o registro já foi recebido. Atualize a lista.':
-          e.message==='conflito'?'Outro profissional atualizou o registro. Atualize a lista antes de tentar novamente.':'Registro não confirmado. Confira os campos, o vínculo do paciente e a conexão.';
+          e.message==='conflito'?'Outro profissional atualizou o registro. Atualize a lista antes de tentar novamente.':
+          PrumoSchema.unavailable(e)?'O banco ainda não oferece a estrutura necessária para esta operação.':'Registro não confirmado. Confira os campos, o vínculo do paciente e a conexão.';
       } finally{writeLock=false;button.disabled=false;}
     }
     function fillForm(){
       entry.replaceChildren();entry.open=false;preencherPaciente=null;
       const modeName=mode.value, action=modeName==='Vacinação'?'Registrar dose':modeName==='Atividades coletivas'?'Registrar atividade':modeName==='Imóveis'?'Cadastrar imóvel':'Nova entrada';
-      entry.hidden=['Produção','Retornos de vacina'].includes(modeName);if(entry.hidden)return;
+      entry.hidden=['Produção','Retornos de vacina',...calendarModes].includes(modeName);if(entry.hidden)return;
       entry.append(node('summary',action));
       const form=node('form'),grid=node('div');grid.className='g3';form.append(grid);entry.append(form);
       const key=crypto.randomUUID();
@@ -117,7 +141,7 @@
       }
       let tipoConsulta;
       if(operational){
-        if(modeName==='Agenda e fila')tipoConsulta=field(grid,'Tipo de atendimento agendado','','', ['A definir',...Object.keys(MODULOS_ATENDIMENTO).filter(t=>moduloAtivo(MODULOS_ATENDIMENTO[t].page))]);
+        if(agendaModes.includes(modeName))tipoConsulta=field(grid,'Tipo de atendimento agendado','','', ['A definir',...Object.keys(MODULOS_ATENDIMENTO).filter(t=>moduloAtivo(MODULOS_ATENDIMENTO[t].page))]);
         estado=field(grid,'Entrada','','entrada-agenda',modeName==='Cuidado compartilhado'?['Compartilhado']:modeName==='Aguardando vaga'?['Aguardando vaga']:['Aguardando atendimento','Agendado','Aguardando vaga','Compartilhado']);
         prof=field(grid,'Profissional responsável','text');prof.required=true;prof.maxLength=160;prof.value=CURRENT_USER_PROFILE?.nome||'';
         vagas=AgendaClinica.picker(grid,unit,day);
@@ -138,6 +162,10 @@
         e.preventDefault();
         const id=useInternal?.checked?internal.value.trim().toLowerCase():'',u=unit.value;
         const patient=cpf&&!useInternal.checked?normalizarCPF(cpf.value):'';
+        if(useInternal?.checked&&identidadeCompativel.get(operational?'agenda_ubs':'acoes_ubs')!==true){
+          state.textContent='A identificação interna depende da compatibilidade do banco. Atualize a lista e aguarde a confirmação antes de salvar.';
+          return;
+        }
         if(useInternal?.checked&&!window.IdentidadePaciente?.uuid(id)){state.textContent='Confira o identificador interno do prontuário.';internal.focus();return;}
         if(cpf&&!useInternal.checked&&patient.length!==11){state.textContent='Informe o CPF com 11 dígitos.';cpf.focus();return;}
         if(isDose&&proxima.value&&proxima.value<=dia.value){state.textContent='A próxima dose precisa ter uma data posterior à realização.';return;}
@@ -168,8 +196,59 @@
         escrever(save,()=>_sb.from('agenda_ubs').update(patch).eq('id',row.id).eq('versao',row.versao).select('id').maybeSingle());
       };
     }
+    function drawCalendar(){
+      if(!calendar)return;
+      const {start,end}=calendar,month=mode.value==='Mês',name=professional.value;
+      const matches=row=>!name||row.profissional===name;
+      const dateFor=value=>calendarDay.format(new Date(value));
+      const byDay=new Map();
+      const dataAt=date=>{
+        if(!byDay.has(date))byDay.set(date,{scheduled:0,done:0,free:[]});
+        return byDay.get(date);
+      };
+      for(const row of rows.filter(matches)){
+        const item=dataAt(dateFor(row.horario||row.criado_em));
+        if(row.estado==='Concluído')item.done++;
+        else if(!['Faltou','Cancelado'].includes(row.estado))item.scheduled++;
+      }
+      for(const slot of vagasDia.filter(matches)){
+        if(Date.parse(slot.inicio)>Date.now()&&!slot.agenda_ubs?.some(row=>!['Faltou','Cancelado'].includes(row.estado))){
+          dataAt(dateFor(slot.inicio)).free.push(slot.inicio);
+        }
+      }
+      const startDate=civil(start);
+      const title=month?startDate.toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}):
+        startDate.toLocaleDateString('pt-BR',{timeZone:'UTC'})+' a '+civil(advance(end,-1)).toLocaleDateString('pt-BR',{timeZone:'UTC'});
+      list.append(node('h3',title));
+      const days=node('div');days.className='agenda-calendario'+(month?' agenda-calendario-mes':'');
+      if(month){
+        for(const label of ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'])days.append(node('span',label));
+        for(let i=0;i<(startDate.getUTCDay()+6)%7;i++)days.append(node('span'));
+      }
+      const currentDay=today();
+      for(let date=start;date<end;date=advance(date,1)){
+        const target=date,{scheduled,done,free}=dataAt(date);
+        const full=civil(date).toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'});
+        const dayButton=btn(month?String(civil(date).getUTCDate()):full,()=>{
+          day.value=target;mode.value='Agenda e fila';switchView();day.focus();
+        });
+        dayButton.classList.add('agenda-calendario-dia');
+        if(date===currentDay)dayButton.setAttribute('aria-current','date');
+        dayButton.setAttribute('aria-label',full+'. '+scheduled+' em aberto, '+done+' concluídos, '+free.length+' vagas livres');
+        dayButton.append(node('small',month?scheduled+' ab. · '+free.length+' liv.':
+          scheduled+' em aberto · '+done+' concluídos · '+free.length+' vagas livres'));
+        if(!month&&free.length){
+          const times=[...new Set(free)].sort();
+          dayButton.append(node('small',times.length===1?AgendaClinica.clock(times[0]):
+            'Primeira vaga '+AgendaClinica.clock(times[0])+' · última '+AgendaClinica.clock(times.at(-1))));
+        }
+        days.append(dayButton);
+      }
+      list.append(days);
+    }
     function draw(){
       list.replaceChildren();const q=search.value.trim().toLocaleLowerCase('pt-BR');
+      if(calendarModes.includes(mode.value)){drawCalendar();return;}
       let filtered=rows.filter(r=>professional.hidden||!professional.value||r.profissional===professional.value).filter(r=>[r.cpf,r.paciente_id,patientName(r.cpf,r),r.descricao,r.profissional,r.motivo,r.estado,r.microarea,r.endereco,r.complemento].join(' ').toLocaleLowerCase('pt-BR').includes(q));
       if(mode.value==='Agenda e fila'){
         const strip=node('nav');strip.className='agenda-segmentos';strip.setAttribute('aria-label','Etapas da agenda');
@@ -251,53 +330,81 @@
     }
     async function refresh(reset=true){
       const ticket=++sequence,key=filterKey(),u=unit.value,m=mode.value,d=day.value;
-      if(reset){rows=[];vagasDia=[];list.replaceChildren();state.textContent='Carregando…';}
+      if(reset){rows=[];calendar=null;vagasDia=[];list.replaceChildren();state.textContent='Carregando…';}
       if(!current()||!d||!u)return;
       try{
-        const start=new Date(d+'T00:00:00-03:00'),finish=new Date(+start+86400000);
-        const identityColumns='*,pacientes(nome:dados->>nome),identidade:pacientes_sem_cpf(nome,nascimento,nome_mae,cns,cpf)';
-        const queue=()=>_sb.from('agenda_ubs').select(identityColumns).eq('unidade',u);
-        const tasks=()=>_sb.from('acoes_ubs').select(identityColumns).eq('unidade',u).eq('dia',d);
+        const calendarView=calendarModes.includes(m);
+        const startDay=m==='Mês'?monthStart(d):m==='Semana'?advance(d,-((civil(d).getUTCDay()+6)%7)):d;
+        const endDay=m==='Mês'?monthStart(d,1):advance(startDay,m==='Semana'?7:1);
+        const a=new Date(startDay+'T00:00:00-03:00').toISOString(),b=new Date(endDay+'T00:00:00-03:00').toISOString();
+        const period='and(horario.gte.'+a+',horario.lt.'+b+'),and(horario.is.null,criado_em.gte.'+a+',criado_em.lt.'+b+')';
+        const compatibilidade=new Map(identidadeCompativel);
+        const touched=new Set();
+        async function read(table, filter){
+          const {rows,supportsIdentity}=await PrumoSchema.readWithIdentity(
+            cols=>loadPages(()=>filter(_sb.from(table).select(cols).eq('unidade',u))),
+            compatibilidade.get(table));
+          compatibilidade.set(table,supportsIdentity);
+          touched.add(table);
+          return rows;
+        }
+        const queue=filter=>read('agenda_ubs',filter);
+        const tasks=filter=>read('acoes_ubs',query=>filter(query.eq('dia',d)));
         const wait=m==='Aguardando vaga',share=m==='Cuidado compartilhado',prod=m==='Produção';
         let data;
-        if(m==='Imóveis')data=await loadPages(()=>_sb.from('imoveis_ubs').select('*').eq('unidade',u));
-        else if(wait||share)data=await loadPages(()=>queue().in('estado',wait?['Aguardando vaga']:['Compartilhado','Respondido']));
+        if(calendarView)data=await loadPages(()=>_sb.from('agenda_ubs').select('id,profissional,estado,horario,criado_em').eq('unidade',u).or(period));
+        else if(m==='Imóveis')data=await loadPages(()=>_sb.from('imoveis_ubs').select('*').eq('unidade',u));
+        else if(wait||share)data=await queue(query=>query.in('estado',wait?['Aguardando vaga']:['Compartilhado','Respondido']));
         else if(m==='Retornos de vacina'){
-          const doses=await loadPages(()=>_sb.from('acoes_ubs').select(identityColumns).eq('unidade',u).in('tipo',['Dose aplicada','Dose transcrita']).lte('dia',d));
+          const doses=await read('acoes_ubs',query=>query.in('tipo',['Dose aplicada','Dose transcrita']).lte('dia',d));
           const ultimas=new Map();
           for(const r of doses){
             const key=JSON.stringify([r.cpf||r.identidade?.cpf||r.paciente_id,r.descricao.trim().toLocaleLowerCase('pt-BR')]),old=ultimas.get(key);
             if(!old||r.dia>old.dia||r.dia===old.dia&&r.criado_em>old.criado_em)ultimas.set(key,r);
           }
           data=[...ultimas.values()].filter(r=>r.proxima&&r.proxima<=d);
-        }else if(m==='Vacinação'||m==='Atividades coletivas')data=await loadPages(()=>tasks().in('tipo',m==='Vacinação'?['Dose aplicada','Dose transcrita']:['Atividade coletiva']));
+        }else if(m==='Vacinação'||m==='Atividades coletivas')data=await tasks(query=>query.in('tipo',m==='Vacinação'?['Dose aplicada','Dose transcrita']:['Atividade coletiva']));
         else {
-          const a=start.toISOString(),b=finish.toISOString();
-          const scheduled=await loadPages(()=>queue().or('and(horario.gte.'+a+',horario.lt.'+b+'),and(horario.is.null,criado_em.gte.'+a+',criado_em.lt.'+b+')'));
-          data=prod?[...scheduled,...await loadPages(tasks)]:scheduled;
-          if(!prod&&d===today()) {
-            const open=await loadPages(()=>queue().in('estado',['Aguardando atendimento','Em escuta','Triagem concluída','Em atendimento','Em observação']));
+          const scheduled=await queue(query=>query.or(period));
+          data=prod?[...scheduled,...await tasks(query=>query)]:scheduled;
+          if(m==='Agenda e fila'&&d===today()) {
+            const open=await queue(query=>query.in('estado',['Aguardando atendimento','Em escuta','Triagem concluída','Em atendimento','Em observação']));
             data=[...new Map([...data,...open].map(r=>[r.id,r])).values()];
           }
         }
         if(!current()||ticket!==sequence||key!==filterKey())return;
-        const vagas=m==='Agenda e fila'?await AgendaClinica.slots(u,d):[];
+        const vagas=calendarView||m==='Agenda e fila'?await AgendaClinica.slots(u,startDay,endDay):[];
         if(!current()||ticket!==sequence||key!==filterKey())return;
-        vagasDia=vagas;patients=carregarPacientes();data.sort((a,b)=>(a.horario||a.criado_em).localeCompare(b.horario||b.criado_em));
+        vagasDia=vagas;patients=calendarView?{}:carregarPacientes();
+        calendar=calendarView?{start:startDay,end:endDay}:null;
+        data.sort((a,b)=>(a.horario||a.criado_em).localeCompare(b.horario||b.criado_em));
         rows=data;viewKey=key;
+        for(const table of touched)identidadeCompativel.set(table,compatibilidade.get(table));
         if(!professional.hidden){
-          const selected=professional.value,names=[...new Set([...rows,...vagasDia].map(r=>r.profissional).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+          const selected=professional.value,names=[...new Set([selected,...[...rows,...vagasDia].map(r=>r.profissional)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
           professional.replaceChildren(new Option('Todos os profissionais',''),...names.map(name=>new Option(name,name)));
           professional.value=names.includes(selected)?selected:'';
         }
-        draw();state.textContent='Atualizado às '+new Date().toLocaleTimeString('pt-BR')+'.';
-      }catch{if(current()&&ticket===sequence){if(viewKey!==key)list.replaceChildren();state.textContent='Não foi possível atualizar. Confira a conexão e tente novamente.';}}
+        draw();state.textContent=[...touched].some(table=>!compatibilidade.get(table))
+          ?'Identificação interna indisponível nesta visão. Os registros com CPF continuam acessíveis.'
+          :'Atualizado às '+new Date().toLocaleTimeString('pt-BR')+'.';
+      }catch(error){if(current()&&ticket===sequence){if(viewKey!==key)list.replaceChildren();
+        state.textContent=PrumoSchema.unavailable(error)?'Esta visão depende de uma atualização do banco. As demais visões podem ser acessadas normalmente.':'Não foi possível atualizar. Confira a conexão e tente novamente.';}}
     }
-    function switchView(){actions.hidden=mode.value!=='Agenda e fila';professional.hidden=professional.parentElement.hidden=mode.value!=='Agenda e fila';fillForm();day.parentElement.hidden=['Aguardando vaga','Cuidado compartilhado','Imóveis'].includes(mode.value);dates.hidden=day.parentElement.hidden;refresh();}
+    function switchView(){
+      const display=mode.value,calendarView=calendarModes.includes(display);
+      actions.hidden=!agendaModes.includes(display)||calendarView;
+      professional.hidden=professional.parentElement.hidden=!agendaModes.includes(display);
+      search.parentElement.hidden=calendarView;
+      previous.textContent=display==='Semana'?'Semana anterior':display==='Mês'?'Mês anterior':'Dia anterior';
+      nextDate.textContent=display==='Semana'?'Próxima semana':display==='Mês'?'Próximo mês':'Próximo dia';
+      fillForm();day.parentElement.hidden=['Aguardando vaga','Cuidado compartilhado','Imóveis'].includes(display);
+      dates.hidden=day.parentElement.hidden;refresh();
+    }
     unit.onchange=()=>{professional.value='';segment='Em aberto';switchView();};mode.onchange=switchView;professional.onchange=draw;day.onchange=()=>refresh();search.oninput=draw;
     ChamadorAPS.panel(toolbar,unit,current);
     AgendaClinica.availability(toolbar,unit,day,current,()=>{refresh();fillForm();});
-    toolbar.append(btn('Atualizar lista',()=>refresh()));switchView();
+    toolbar.append(btn('Atualizar lista',()=>{identidadeCompativel.clear();refresh();}));switchView();
     retomar={
       scope:s.chave,atualizar:()=>refresh(false),
       iniciar(paciente,acao){

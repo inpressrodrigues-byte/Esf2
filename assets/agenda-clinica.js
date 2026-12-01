@@ -8,8 +8,8 @@
   function input(parent,label,type){
     const wrap=el('label',label),n=el(type==='select'?'select':'input');if(type!=='select')n.type=type;n.setAttribute('aria-label',label);wrap.className='f';wrap.append(n);parent.append(wrap);return n;
   }
-  async function slots(unit,day){
-    const start=instant(day,'00:00'),end=new Date(+start+86400000),all=[];
+  async function slots(unit,day,until){
+    const start=instant(day,'00:00'),end=until?instant(until,'00:00'):new Date(+start+86400000),all=[];
     for(let i=0;;i+=200){
       const {data,error}=await _sb.from('agenda_horarios').select('id,inicio,profissional,profissional_id,agenda_ubs(id,estado)').eq('unidade',unit).gte('inicio',start.toISOString()).lt('inicio',end.toISOString()).order('inicio').order('id').range(i,i+199);
       if(error)throw error;all.push(...data);if(data.length<200)return all;
@@ -218,10 +218,22 @@
         if(lastPayload&&signature!==lastPayload)requestId=crypto.randomUUID();
         lastPayload=signature;
         submit.disabled=true;status.textContent='Confirmando na agenda…';
+        const resultFields='id,estado,horario,horario_id,profissional,unidade,motivo,cpf'+(ctx.id?',paciente_id':'');
+        const matches=record=>record?.id===requestId&&record.unidade===ctx.unidade&&record.estado===payload.estado
+          &&record.profissional===profissional&&record.motivo===payload.motivo
+          &&(record.horario_id||null)===payload.horario_id
+          &&(ctx.id?record.paciente_id===ctx.id:(record.cpf||null)===(ctx.cpf||null));
         try{
-          const result=await client.from('agenda_ubs').insert({...payload,id:requestId}).select('id,estado,horario,profissional,unidade').maybeSingle();
+          let result;
+          try{
+            result=await client.from('agenda_ubs').insert({...payload,id:requestId}).select(resultFields).maybeSingle();
+          }catch{}
           if(!current()||!form.isConnected)return;
-          if(result.error||result.data?.id!==requestId||result.data.unidade!==ctx.unidade||result.data.estado!==payload.estado)throw Error();
+          if(result?.error||!matches(result?.data)){
+            result=await client.from('agenda_ubs').select(resultFields).eq('id',requestId).eq('unidade',ctx.unidade).maybeSingle();
+          }
+          if(!current()||!form.isConnected)return;
+          if(result.error||!matches(result.data))throw Error('Retorno não localizado');
           store.value=JSON.stringify({...result.data,paciente:ctx.paciente,tipo:ctx.tipo});
           store.dispatchEvent(new Event('input',{bubbles:true}));
           window.SOAPEtapas?.syncRecord(p);
@@ -244,15 +256,23 @@
       if(!registro)return false;
       const link=JSON.parse(registro.dados?.[p+'-triagem-agenda']||'null');
       if(!link||link.id!==ctx.id||link.unidade!==ctx.unidade||link.cpf!==ctx.cpf||link.paciente_id!==ctx.paciente_id)return false;
-      const consulta=await client.from('agenda_ubs').select('id,versao,estado,cpf,paciente_id')
-        .eq('id',ctx.id).eq('unidade',ctx.unidade).maybeSingle();
-      if(consulta.error||!current()||!consulta.data||String(consulta.data.paciente_id||'')!==String(ctx.paciente_id||'')||
-        (!ctx.paciente_id&&String(consulta.data.cpf||'')!==ctx.cpf))return false;
+      const campos='id,versao,estado,cpf'+(ctx.paciente_id?',paciente_id':'');
+      const consultar=()=>client.from('agenda_ubs').select(campos).eq('id',ctx.id).eq('unidade',ctx.unidade).maybeSingle();
+      const mesmaIdentidade=resultado=>!resultado?.error&&resultado?.data?.id===ctx.id&&
+        (ctx.paciente_id?resultado.data.paciente_id===ctx.paciente_id:resultado.data.cpf===ctx.cpf);
+      const consulta=await consultar();
+      if(!current()||!mesmaIdentidade(consulta))return false;
       if(consulta.data.estado==='Concluído')return true;
       if(!['Em atendimento','Em observação','Respondido'].includes(consulta.data.estado))return false;
-      const fim=await client.from('agenda_ubs').update({estado:'Concluído'})
-        .eq('id',ctx.id).eq('unidade',ctx.unidade).eq('versao',consulta.data.versao).select('id,estado').maybeSingle();
-      return current()&&!fim.error&&fim.data?.id===ctx.id&&fim.data?.estado==='Concluído';
+      let fim;
+      try{
+        fim=await client.from('agenda_ubs').update({estado:'Concluído'})
+          .eq('id',ctx.id).eq('unidade',ctx.unidade).eq('versao',consulta.data.versao).select('id,estado').maybeSingle();
+      }catch{}
+      if(!current())return false;
+      if(!fim?.error&&fim?.data?.id===ctx.id&&fim.data.estado==='Concluído')return true;
+      const conciliado=await consultar();
+      return current()&&mesmaIdentidade(conciliado)&&conciliado.data.estado==='Concluído';
     }catch{return false;}
   }
   function tipoRetorno(row){

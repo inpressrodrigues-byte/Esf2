@@ -86,8 +86,9 @@ const server=http.createServer((req,res)=>{
       window.registrosV4=[];window.atualizacoesV4=[];
       window.exemploNaAgenda={id:'agenda-v4',estado:'Em atendimento',versao:1,cpf:'00000000023',unidade:'ESFSB Cosmos'};
       _sb={from(table){
-        let payload,update;
-        const query={select(){return query;},eq(){return query;},gte(){return query;},lt(){return query;},order(){return query;},
+        let payload,update,id;
+        const query={select(){return query;},eq(field,value){if(field==='id')id=value;return query;},
+          gte(){return query;},lt(){return query;},order(){return query;},
           range(){return Promise.resolve({data:[{id:'vaga-v4',inicio:'2099-01-01T12:00:00.000Z',profissional:'Enfermeira fictícia',agenda_ubs:[]} ]});},
           insert(values){payload=values;return query;},
           update(values){update=values;return query;},
@@ -95,10 +96,13 @@ const server=http.createServer((req,res)=>{
             if(table!=='agenda_ubs')return {error:{message:'Operação fora da fixture'}};
             if(payload){
               if(!window.permitirRetornoV4)return {error:{message:'Falha fictícia'}};
-              registrosV4.push(payload);return {data:payload};
+              registrosV4.push(payload);return {error:{message:'Resposta fictícia perdida após gravar'}};
             }
-            if(update){atualizacoesV4.push(update);Object.assign(exemploNaAgenda,update);}
-            return {data:exemploNaAgenda};
+            if(update){
+              atualizacoesV4.push(update);Object.assign(exemploNaAgenda,update);
+              return {error:{message:'Resposta fictícia perdida após finalizar'}};
+            }
+            return {data:exemploNaAgenda.id===id?exemploNaAgenda:registrosV4.find(row=>row.id===id)||null};
           }};
         return query;
       }};
@@ -148,7 +152,8 @@ const server=http.createServer((req,res)=>{
     assert.match(agenda.registro.motivo,/^Retorno · Consulta PN/);
     assert.match(agenda.soap,/Retorno agendado.*Enfermeira fictícia/);
     assert.doesNotMatch(agenda.soap,/\[Retorno na agenda\]/);
-    console.log('PASS Retorno sem sair do Planejamento, com vaga confirmada e registro no SOAP somente após resposta positiva');
+    assert.equal(await page.evaluate(()=>registrosV4.length),1);
+    console.log('PASS Planejamento concilia retorno gravado com resposta perdida e só então registra no SOAP');
 
     await page.evaluate(()=>{
       const link={id:'agenda-v4',cpf:'00000000023',paciente_id:'',unidade:'ESFSB Cosmos',medidas:{}};
@@ -167,7 +172,68 @@ const server=http.createServer((req,res)=>{
     await finish.click();
     await page.getByText(/Atendimento finalizado na agenda/).waitFor();
     assert.deepEqual(await page.evaluate(()=>atualizacoesV4),[{estado:'Concluído'}]);
+    await page.evaluate(()=>{
+      window.consultasSchema=[];
+      window.projecoesCalendario=[];
+      _sb={from(table){
+        let columns,body;
+        const query={select(value){columns=value;return query;},eq(){return query;},gte(){return query;},gt(){return query;},
+          lt(){return query;},or(){return query;},in(){return query;},order(){return query;},is(){return query;},
+          insert(value){body=value;return query;},
+          async range(){
+            if(table!=='agenda_ubs')return {data:[]};
+            if(columns.includes('identidade:'))return {error:{code:'PGRST200',message:'Relationship with pacientes_sem_cpf missing'}};
+            if(!columns.includes('pacientes(')){
+              projecoesCalendario.push(columns);
+              return {data:[{id:'evento-calendario',profissional:'Enfermeira fictícia',estado:'Agendado',
+                horario:'2026-11-30T13:00:00.000Z',criado_em:'2026-11-29T13:00:00.000Z'}]};
+            }
+            return {data:[{
+              id:'agenda-compatibilidade',unidade:'ESFSB Cosmos',estado:'Em atendimento',cpf:'00000000023',
+              horario:null,criado_em:'2026-11-30T13:00:00.000Z',motivo:'Teste fictício',
+              profissional:'Enfermeira fictícia',versao:2,pacientes:{nome:'Paciente fictício com CPF'}
+            }]};
+          },
+          async maybeSingle(){consultasSchema.push(body);return {data:{id:body?.id}};}
+        };
+        return query;
+      }};
+      EquipeAPS.limpar();EquipeAPS.navegar('equipe');
+    });
+    const team=page.locator('#equipe-painel');
+    await team.getByText(/Identificação interna indisponível/).waitFor();
+    await team.getByRole('button',{name:'Paciente fictício com CPF'}).waitFor();
+    await team.getByRole('button',{name:'Encaixe',exact:true}).click();
+    await team.getByLabel('Usar identificação interna').check();
+    await team.getByLabel('Identificador interno do paciente').fill('00000000-0000-4000-8000-000000000001');
+    await team.getByLabel('Motivo ou questão para a equipe').fill('Registro fictício');
+    await team.getByRole('button',{name:'Salvar',exact:true}).click();
+    await team.getByText(/aguarde a confirmação antes de salvar/).waitFor();
+    assert.deepEqual(await page.evaluate(()=>consultasSchema),[]);
+    await team.getByLabel('Usar identificação interna').uncheck();
+    await team.getByLabel('CPF do paciente cadastrado').fill('00000000023');
+    await team.getByRole('button',{name:'Salvar',exact:true}).click();
+    await page.waitForFunction(()=>consultasSchema[0]?.cpf==='00000000023');
+    assert.equal(await page.evaluate(()=>Object.hasOwn(consultasSchema[0],'paciente_id')),false);
+    console.log('PASS Schema anterior mantém a agenda e o encaixe por CPF e bloqueia a gravação de UUID');
+    await team.getByLabel('Dia',{exact:true}).fill('2026-11-30');
+    await team.getByLabel('Profissional da agenda',{exact:true}).selectOption('Enfermeira fictícia');
+    await team.getByLabel('Exibir',{exact:true}).selectOption('Semana');
+    await team.getByRole('heading',{name:'30/11/2026 a 06/12/2026'}).waitFor();
+    assert.equal(await team.locator('.agenda-calendario-dia').count(),7);
+    await team.getByLabel('Exibir',{exact:true}).selectOption('Mês');
+    await team.getByRole('heading',{name:/novembro de 2026/}).waitFor();
+    assert.equal(await team.locator('.agenda-calendario-dia').count(),30);
+    assert.equal(await team.getByText('Paciente fictício com CPF').count(),0);
+    assert.deepEqual(await page.evaluate(()=>[...new Set(projecoesCalendario)]),['id,profissional,estado,horario,criado_em']);
+    assert.equal(await team.getByLabel('Profissional da agenda',{exact:true}).inputValue(),'Enfermeira fictícia');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await team.getByRole('button',{name:/30 de novembro.*1 em aberto/}).click();
+    assert.equal(await team.getByLabel('Exibir',{exact:true}).inputValue(),'Agenda e fila');
+    await team.getByLabel('Exibir',{exact:true}).selectOption('Lista da agenda');
+    await team.getByRole('button',{name:'Paciente fictício com CPF'}).waitFor();
+    console.log('PASS Semana, mês e lista preservam o profissional, ocultam dados clínicos nos calendários e abrem o dia');
     assert.deepEqual(errors,[]);
-    console.log('PASS Finalização só muda a agenda após confirmação do registro clínico e volta à agenda');
+    console.log('PASS Finalização exige gravação clínica e volta à agenda ao reconciliar resposta perdida');
   }finally{await browser?.close();server.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});
