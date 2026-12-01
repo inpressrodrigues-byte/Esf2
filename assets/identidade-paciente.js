@@ -3,6 +3,7 @@
   const doc=id=>document.getElementById(id);
   const table='pacientes_sem_cpf';
   const columns='id,unidade,nome,nascimento,nome_mae,cns,cpf';
+  const schemaMessage='A identificação interna depende de uma atualização do banco. Os cadastros com CPF continuam acessíveis.';
   const uuid=id=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(id||''));
   let request=0;
   const connected=()=>!!_sb&&!window.MODO_OFFLINE&&navigator.onLine;
@@ -59,7 +60,9 @@
         out.append(line);
       }
       if(!out.childElementCount)out.textContent='Nenhum cadastro encontrado nesta busca.';
-    }catch{if(current(scope)&&ticket===request)out.textContent='A busca de identificação interna está indisponível.';}
+    }catch(error){
+      if(current(scope)&&ticket===request)out.textContent=PrumoSchema.unavailable(error)?schemaMessage:'A busca de identificação interna está indisponível.';
+    }
   }
   function field(form,key,label,type='text'){
     const box=el('div');box.className='f';
@@ -93,7 +96,8 @@
         if(!current(scope))return;if(result.error)throw result.error;
         form.reset();status.textContent='Cadastro criado.';listar();ProntuarioAPS.abrirIdentidade(id,unit);
       }catch(error){
-        if(current(scope))status.textContent=error?.code==='23505'?'CNS já cadastrado nesta UBS.':'Não foi possível confirmar o cadastro. Confira a listagem antes de repetir.';
+        if(current(scope))status.textContent=error?.code==='23505'?'CNS já cadastrado nesta UBS.':
+          PrumoSchema.unavailable(error)?schemaMessage:'Não foi possível confirmar o cadastro. Confira a listagem antes de repetir.';
       }finally{submit.disabled=false;}
     });
   }
@@ -117,7 +121,8 @@
         if(!current(scope)||!form.isConnected)return;if(error)throw error;
         ProntuarioAPS.abrirIdentidade(p.id,p.unidade);
       }catch(error){
-        if(current(scope)&&form.isConnected)status.textContent=error?.code==='23505'?'Esse CPF já possui cadastro. Solicite revisão do vínculo à gestão.':'Vínculo indisponível. Atualize o prontuário antes de repetir.';
+        if(current(scope)&&form.isConnected)status.textContent=error?.code==='23505'?'Esse CPF já possui cadastro. Solicite revisão do vínculo à gestão.':
+          PrumoSchema.unavailable(error)?schemaMessage:'Vínculo indisponível. Atualize o prontuário antes de repetir.';
       }finally{submit.disabled=false;}
     };
   }

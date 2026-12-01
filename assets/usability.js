@@ -6,6 +6,7 @@
   const pageNow = () => document.querySelector('.pg.on');
   const prefix = page => typeof QUICK_PAGE_PREFIX === 'undefined' ? '' : QUICK_PAGE_PREFIX[page?.id] || '';
   const owner = () => typeof CURRENT_AUTH_USER_ID === 'undefined' ? '' : CURRENT_AUTH_USER_ID || '';
+  const draftAuthorized = () => !!owner() && escopoDadosClinicos().permitido;
   const pageKey = page => `${typeof escopoDadosClinicos==='function'?escopoDadosClinicos().chave:owner()}:${page?.id}`;
   function agendaLink(raw) {
     try { const value=JSON.parse(raw);return value?.id&&(value.cpf||value.paciente_id)&&value.unidade?value:null; }
@@ -94,7 +95,7 @@
     saved.delete(key);dirty.delete(key);delete page.dataset.uxDraftSaved;riskSignature='';
   }
   function saveDraft(page = pageNow()) {
-    if (!ready || savingDraft || !owner() || !prefix(page) || !dirty.has(stateKey(page))) return;
+    if (!ready || savingDraft || !draftAuthorized() || !prefix(page) || !dirty.has(stateKey(page))) return;
     savingDraft = true;
     try {
       localStorage.setItem(draftKey(page),JSON.stringify({owner:owner(),page:page.id,pane:page.querySelector('.tp.on')?.id,savedAt:new Date().toISOString(),values:collectValues(page),interface:capture(page)}));
@@ -102,9 +103,11 @@
     } catch (_) { page.dataset.uxDraftSaved = 'error'; }
     finally { savingDraft = false; updateSaveState(); }
   }
-  function beforeNavigate() { saveDraft(); closeMenus(); }
+  function beforeNavigate() { clearTimeout(autoDraftTimer); saveDraft(); closeMenus(); }
   function readAppointmentDraft(page,link) {
-    if(!page||!owner()||!link?.id||!(link.cpf||link.paciente_id)||!link.unidade)return null;
+    const scope=escopoDadosClinicos();
+    if(!page||!draftAuthorized()||!link?.id||!(link.cpf||link.paciente_id)||!link.unidade||
+      (!scope.municipal&&link.unidade!==scope.unidade))return null;
     const keys=['esf_rascunho_interface_v2:'+appointmentKey(page,link),'esf_rascunho_interface_v2:'+pageKey(page)];
     for(const key of keys){
       try {
@@ -153,7 +156,7 @@
   }
   function offerDraft(id) {
     const page = byId(id), key = stateKey(page);
-    if (!ready || !owner() || !prefix(page) || currentAppointment(page) || seenDrafts.has(key)) return;
+    if (!ready || !draftAuthorized() || page!==pageNow() || !prefix(page) || currentAppointment(page) || seenDrafts.has(key)) return;
     seenDrafts.add(key);
     let draft;
     try { draft = JSON.parse(localStorage.getItem(draftKey(page)) || 'null'); } catch (_) { return; }
@@ -163,7 +166,7 @@
     const resume = make('button','btn btn-s','Retomar rascunho'); resume.type = 'button';
     const dismiss = make('button','btn btn-s','Continuar sem retomar'); dismiss.type = 'button';
     resume.onclick = () => {
-      if(draft.owner!==owner()||key!==stateKey(page)||!mesmoPacienteDoRascunho(page,draft.values)){
+      if(!draftAuthorized()||page!==pageNow()||draft.owner!==owner()||key!==stateKey(page)||!mesmoPacienteDoRascunho(page,draft.values)){
         notice.remove();showToast('O rascunho pertence a outro contexto. Confira a identificação antes de retomar.');return;
       }
       restoreValues(page,draft.values); restore(page,draft.interface); dirty.add(key); page.dataset.uxDraftSaved = '1';
@@ -699,7 +702,7 @@
     });
     document.addEventListener('click',event=>{const button=event.target.closest('button');if(button?.getAttribute('onclick')?.startsWith('limparResultadosClinicos')){const page=button.closest('.pg');touch(page);saveDraft(page);}});
     window.addEventListener('pagehide',()=>saveDraft());
-    ready=true;onNavigate(pageNow());avaliarProtocolosPna();byId('autosave-indicator')?.setAttribute('hidden','');
+    ready=true;onNavigate(pageNow());avaliarProtocolosPna();
   }
   let contextoTimer;
   function onFieldEvent(event) {

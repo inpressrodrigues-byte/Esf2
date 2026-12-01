@@ -258,7 +258,9 @@
         const rows=new Map(v.value.map(r=>[r.id,r]));
         for(const r of local)if(r.synced===false)rows.set(r.id,r);
         visits=[...rows.values()];warning='';
-      }else warning='Não foi possível carregar as consultas da equipe. Exibindo os registros deste aparelho.';
+      }else warning=PrumoSchema.unavailable(v.reason)
+        ?'O histórico da equipe depende de uma atualização do banco. Exibindo os registros deste aparelho.'
+        :'Não foi possível carregar as consultas da equipe. Exibindo os registros deste aparelho.';
       if(d.status==='fulfilled'){doses=d.value;doseError=false;}
     }
     visits.sort((a,b)=>(Date.parse(b.data)||0)-(Date.parse(a.data)||0));
@@ -286,8 +288,9 @@
     return results.flat();
   }
   async function consultarAtendimentos(cpf,unidade,internalId=''){
+    const columns='id,id_local,tipo,tipo_atendimento,profissional,data,soap,soap_text,dados,dados_json,paciente_cpf';
     const read=(column,value)=>pages(()=>_sb.from('atendimentos')
-      .select('id,id_local,tipo,tipo_atendimento,profissional,data,soap,soap_text,dados,dados_json,paciente_cpf,paciente_id')
+      .select(columns+(internalId?',paciente_id':''))
       .eq('unidade',unidade).eq(column,value).order('data',{ascending:false}));
     const results=await Promise.all([cpf?read('paciente_cpf',cpf):[],internalId?read('paciente_id',internalId):[]]);
     const visits=new Map();
