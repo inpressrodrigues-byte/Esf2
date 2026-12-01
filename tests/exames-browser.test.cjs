@@ -200,9 +200,43 @@ const root=path.resolve(__dirname,'..'),server=http.createServer((req,res)=>{con
  assert.doesNotMatch(invalido.sinan,/HIV/);
  assert.doesNotMatch(invalido.conduta,/dois testes reagentes|realizar notificação/i);
  console.log('PASS Teste rápido inválido mantém o estado no laudo e orienta repetição');
+
+ await page.evaluate(()=>{go('pn-abertura');restaurarDadosModulo('pna',{});});
+ await page.getByRole('tab',{name:'Objetivo',exact:true}).click();
+ const duo=page.locator('#tr-p-duo-hiv-marca').locator('..').locator('..');
+ assert.equal(await duo.getByLabel('Nome do kit').getAttribute('list'),'tr-p-kits');
+ assert.equal(await page.locator('#tr-p-kits option').getAttribute('value'),'GLOBALX - ASSURE');
+ await duo.getByLabel('Nome do kit').fill('GLOBALX - ASSURE');
+ await duo.getByRole('textbox',{name:'Lote'}).fill('DUO-TESTE-01');
+ await duo.getByLabel('Validade').fill('2027-09-30');
+ await duo.getByLabel('Resultado').selectOption('NÃO REAGENTE');
+ await page.selectOption('#tr-p-duo-sif-res','INVÁLIDO');
+ await page.selectOption('#tr-parceiro-presente','sim');
+ assert.equal(await duo.getByRole('textbox',{name:'Lote'}).inputValue(),'DUO-TESTE-01');
+ assert.equal(await page.locator('#tr-c-hiv-lote').inputValue(),'');
+ const duoData=await page.evaluate(()=>dadosLaudoTR('tr-p',true));
+ assert.equal(duoData.hivMarca,'GLOBALX - ASSURE · Lote: DUO-TESTE-01 · Validade: 30/09/2027');
+ assert.equal(duoData.hivMarca,duoData.sifMarca);
+ assert.equal(duoData.hiv1,'NÃO REAGENTE');
+ assert.equal(duoData.sif,'INVÁLIDO');
+ await page.selectOption('#tr-principal-condicao','naogestante');
+ await page.evaluate(()=>restaurarDadosModulo('pna',{'tr-principal-condicao':'gestante','tr-p-duo-hiv-marca':'Kit legado / lote 05','tr-p-duo-hiv-res':'NÃO REAGENTE','tr-p-hepb-marca':'Outro kit','tr-p-hepb-lote':'HEPB-02','tr-p-hepb-validade':'2027-06-15'}));
+ const restored=await page.evaluate(()=>dadosLaudoTR('tr-p',true));
+ assert.equal(restored.hivMarca,'Kit legado / lote 05');
+ assert.equal(restored.hepbMarca,'Outro kit · Lote: HEPB-02 · Validade: 15/06/2027');
+ await page.evaluate(()=>{
+   go('ist');
+   restaurarDadosModulo('ist',{'ist-tr-condicao':'gestante','ist-tr-p-duo-hiv-marca':'GLOBALX - ASSURE','ist-tr-p-duo-hiv-lote':'IST-01','ist-tr-p-duo-hiv-validade':'2027-05-31','ist-tr-p-duo-hiv-res':'NÃO REAGENTE'});
+ });
+ assert.equal(await page.locator('#ist-tr-p-duo-hiv-lote').inputValue(),'IST-01');
+ assert.equal(await page.locator('#ist-tr-p-duo-hiv-validade').inputValue(),'2027-05-31');
+ await page.evaluate(()=>restaurarDadosModulo('ist',{}));
+ assert.equal(await page.locator('#ist-tr-p-hiv-lote').inputValue(),'');
+ await page.evaluate(()=>{go('pn-abertura');restaurarDadosModulo('pna',{'tr-p-duo-hiv-marca':'GLOBALX - ASSURE','tr-p-duo-hiv-lote':'DUO-TESTE-01','tr-p-duo-hiv-validade':'2027-09-30'});});
+ console.log('PASS Kits dos testes rápidos no pré-natal e IST, resultado individual, DUO compartilhado e rascunhos antigos');
  const printReady=page.waitForEvent('popup');
  await page.evaluate(()=>{const open=window.open;window.open=function(...args){const popup=open.apply(this,args);popup.print=()=>{popup.__printRequested=true;};return popup;};const d=dadosLaudoTR('tr-p',true);abrirLaudosTR([paginaLaudoTR({...d,nome:'Paciente sintética',unidade:'Unidade de teste'}),paginaLaudoTR({...d,nome:'Parceria sintética'})]);});
- const report=await printReady;await report.waitForFunction(()=>window.__printRequested&&document.querySelectorAll('header img').length===2&&[...document.querySelectorAll('header img')].every(img=>img.complete&&img.naturalWidth===482));assert.equal(await report.locator('header img').count(),2);assert.match(await report.locator('header').first().innerText(),/Unidade de teste/);assert.equal(await report.locator('img.family').count(),0);assert.match(await report.locator('.page').first().innerText(),/TESTE NÃO REALIZADO/);
+ const report=await printReady;await report.waitForFunction(()=>window.__printRequested&&document.querySelectorAll('header img').length===2&&[...document.querySelectorAll('header img')].every(img=>img.complete&&img.naturalWidth===482));assert.equal(await report.locator('header img').count(),2);assert.match(await report.locator('header').first().innerText(),/Unidade de teste/);assert.equal(await report.locator('img.family').count(),0);assert.match(await report.locator('.page').first().innerText(),/TESTE NÃO REALIZADO/);assert.match(await report.locator('.page').first().innerText(),/GLOBALX - ASSURE · Lote: DUO-TESTE-01 · Validade: 30\/09\/2027/);
  if(process.env.ESF_SCREENSHOT_DIR){fs.mkdirSync(process.env.ESF_SCREENSHOT_DIR,{recursive:true});await report.pdf({path:path.join(process.env.ESF_SCREENSHOT_DIR,'laudos-municipais.pdf'),preferCSSPageSize:true,printBackground:true});}await report.close();
  await page.evaluate(()=>{
    go('consulta-geral');restaurarDadosModulo('ger',{'ger-nome':'Pessoa Fictícia de Almeida e da Conceição dos Santos com Nome Extenso para Conferência de Impressão','ger-nasc':'1992-11-20'});

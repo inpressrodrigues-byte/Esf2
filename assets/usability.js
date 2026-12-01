@@ -63,6 +63,7 @@
       values={...values,'hip-pa-atual':values['hip-pa']};
     }
     if(page?.id==='pg-puericultura')window.FluxoAPS?.prepararHistoricoInfantil(values);
+    window.prepararCamposTRRestaurados?.(prefix(page),values);
     Object.entries(values || {}).forEach(([id,v]) => {
       const e = byId(id);
       if (!e || !page.contains(e) || ['file','password','button','submit'].includes(e.type)) return;
