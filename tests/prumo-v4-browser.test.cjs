@@ -174,27 +174,35 @@ const server=http.createServer((req,res)=>{
     assert.deepEqual(await page.evaluate(()=>atualizacoesV4),[{estado:'Concluído'}]);
     await page.evaluate(()=>{
       window.consultasSchema=[];
-      window.projecoesCalendario=[];
+      window.periodosDaAgenda=[];
+      const day=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'});
+      const oldDay='2025-11-12';
+      const base={unidade:'ESFSB Cosmos',versao:2,profissional:'Enfermeira fictícia'};
+      const people={
+        pacientes:{...base,cpf:'00000000023',nome:'Paciente fictício com CPF',nasc:'1998-02-03',nome_mae:'Mãe fictícia CPF'},
+        pacientes_sem_cpf:{...base,id:'00000000-0000-4000-8000-000000000001',nome:'Criança interna fictícia',nascimento:'2026-11-08',nome_mae:'Mãe fictícia interna'}
+      };
       _sb={from(table){
         let columns,body;
         const query={select(value){columns=value;return query;},eq(){return query;},gte(){return query;},gt(){return query;},
-          lt(){return query;},or(){return query;},in(){return query;},order(){return query;},is(){return query;},
+          lt(){return query;},or(value){periodosDaAgenda.push(value);return query;},in(){return query;},order(){return query;},is(){return query;},
+          ilike(){return query;},async limit(){return {data:people[table]?[people[table]]:[]};},
           insert(value){body=value;return query;},
           async range(){
             if(table!=='agenda_ubs')return {data:[]};
             if(columns.includes('identidade:'))return {error:{code:'PGRST200',message:'Relationship with pacientes_sem_cpf missing'}};
-            if(!columns.includes('pacientes(')){
-              projecoesCalendario.push(columns);
-              return {data:[{id:'evento-calendario',profissional:'Enfermeira fictícia',estado:'Agendado',
-                horario:'2026-11-30T13:00:00.000Z',criado_em:'2026-11-29T13:00:00.000Z'}]};
-            }
-            return {data:[{
-              id:'agenda-compatibilidade',unidade:'ESFSB Cosmos',estado:'Em atendimento',cpf:'00000000023',
-              horario:null,criado_em:'2026-11-30T13:00:00.000Z',motivo:'Teste fictício',
-              profissional:'Enfermeira fictícia',versao:2,pacientes:{nome:'Paciente fictício com CPF'}
-            }]};
+            return {data:[
+              {...base,id:'agenda-compatibilidade',estado:'Em atendimento',cpf:people.pacientes.cpf,
+                horario:day+'T13:00:00.000Z',criado_em:oldDay+'T13:00:00.000Z',motivo:'Teste fictício',pacientes:people.pacientes},
+              {...base,id:'agenda-antiga',estado:'Concluído',cpf:'00000000042',horario:oldDay+'T14:00:00.000Z',
+                criado_em:oldDay+'T13:00:00.000Z',motivo:'Consulta anterior de teste',pacientes:{nome:'Paciente de outro dia'}}
+            ]};
           },
-          async maybeSingle(){consultasSchema.push(body);return {data:{id:body?.id}};}
+          async maybeSingle(){
+            if(table==='agenda_ubs_informacoes')return {error:{code:'PGRST205',message:'Tabela ausente na avaliação'}};
+            if(body)consultasSchema.push(body);
+            return {data:{id:body?.id}};
+          },
         };
         return query;
       }};
@@ -202,37 +210,38 @@ const server=http.createServer((req,res)=>{
     });
     const team=page.locator('#equipe-painel');
     await team.getByText(/Identificação interna indisponível/).waitFor();
-    await team.getByRole('button',{name:'Paciente fictício com CPF'}).waitFor();
+    await team.getByText('Paciente fictício com CPF',{exact:true}).waitFor();
+    assert.equal(await team.getByText('Paciente de outro dia',{exact:true}).count(),0);
+    assert.equal(await team.getByRole('button',{name:'Prontuário completo'}).count(),1);
+    await team.getByRole('button',{name:'Informações',exact:true}).click();
+    await team.getByText(/após a atualização do banco/).waitFor();
+    assert.equal(await team.getByRole('button',{name:'Salvar informações'}).isEnabled(),false);
     await team.getByRole('button',{name:'Encaixe',exact:true}).click();
-    await team.getByLabel('Usar identificação interna').check();
-    await team.getByLabel('Identificador interno do paciente').fill('00000000-0000-4000-8000-000000000001');
+    const lookup=team.getByLabel('Buscar paciente',{exact:true});
+    await lookup.fill('Criança interna fictícia');
+    await team.locator('.agenda-identificacao').filter({hasText:'Criança interna fictícia'}).click();
     await team.getByLabel('Motivo ou questão para a equipe').fill('Registro fictício');
     await team.getByRole('button',{name:'Salvar',exact:true}).click();
     await team.getByText(/aguarde a confirmação antes de salvar/).waitFor();
     assert.deepEqual(await page.evaluate(()=>consultasSchema),[]);
-    await team.getByLabel('Usar identificação interna').uncheck();
-    await team.getByLabel('CPF do paciente cadastrado').fill('00000000023');
+    await lookup.fill('03/02/1998');
+    const cpfResult=team.locator('.agenda-identificacao').filter({hasText:'Paciente fictício com CPF'});
+    await cpfResult.getByText('Mãe fictícia CPF',{exact:true}).waitFor();
+    await cpfResult.click();
     await team.getByRole('button',{name:'Salvar',exact:true}).click();
     await page.waitForFunction(()=>consultasSchema[0]?.cpf==='00000000023');
     assert.equal(await page.evaluate(()=>Object.hasOwn(consultasSchema[0],'paciente_id')),false);
     console.log('PASS Schema anterior mantém a agenda e o encaixe por CPF e bloqueia a gravação de UUID');
-    await team.getByLabel('Dia',{exact:true}).fill('2026-11-30');
-    await team.getByLabel('Profissional da agenda',{exact:true}).selectOption('Enfermeira fictícia');
-    await team.getByLabel('Exibir',{exact:true}).selectOption('Semana');
-    await team.getByRole('heading',{name:'30/11/2026 a 06/12/2026'}).waitFor();
-    assert.equal(await team.locator('.agenda-calendario-dia').count(),7);
-    await team.getByLabel('Exibir',{exact:true}).selectOption('Mês');
-    await team.getByRole('heading',{name:/novembro de 2026/}).waitFor();
-    assert.equal(await team.locator('.agenda-calendario-dia').count(),30);
-    assert.equal(await team.getByText('Paciente fictício com CPF').count(),0);
-    assert.deepEqual(await page.evaluate(()=>[...new Set(projecoesCalendario)]),['id,profissional,estado,horario,criado_em']);
-    assert.equal(await team.getByLabel('Profissional da agenda',{exact:true}).inputValue(),'Enfermeira fictícia');
+    await team.getByLabel('Dia da agenda',{exact:true}).fill('2025-11-12');
+    await team.getByText('Paciente de outro dia',{exact:true}).waitFor();
+    assert.equal(await team.getByText('Paciente fictício com CPF',{exact:true}).count(),0);
+    assert.equal(await page.evaluate(()=>periodosDaAgenda.at(-1).includes('2025-11-12T03:00:00.000Z')&&
+      periodosDaAgenda.at(-1).includes('2025-11-13T03:00:00.000Z')),true);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-    await team.getByRole('button',{name:/30 de novembro.*1 em aberto/}).click();
-    assert.equal(await team.getByLabel('Exibir',{exact:true}).inputValue(),'Agenda e fila');
-    await team.getByLabel('Exibir',{exact:true}).selectOption('Lista da agenda');
-    await team.getByRole('button',{name:'Paciente fictício com CPF'}).waitFor();
-    console.log('PASS Semana, mês e lista preservam o profissional, ocultam dados clínicos nos calendários e abrem o dia');
+    await team.getByRole('button',{name:'Hoje',exact:true}).click();
+    await team.getByText('Paciente fictício com CPF',{exact:true}).waitFor();
+    assert.equal(await team.getByText('Paciente de outro dia',{exact:true}).count(),0);
+    console.log('PASS Agenda consulta um dia por vez, recupera consultas antigas pelo calendário e volta a hoje');
     assert.deepEqual(errors,[]);
     console.log('PASS Finalização exige gravação clínica e volta à agenda ao reconciliar resposta perdida');
   }finally{await browser?.close();server.close();}

@@ -26,6 +26,8 @@ module.exports=async page=>{
   assert.equal(result.limpo,true);assert.equal(result.grupos,2);assert.equal(result.istNeg,0);
   await page.evaluate(()=>{
     CURRENT_USER_PROFILE.nome='Profissional de teste';window.dadosTesteEquipe=[];window.dosesTesteEquipe=[];let pending=null;
+    window.informacoesRecepcaoTeste=new Map();
+    salvarPacientesLocal({'00000000023':{nome:'Paciente fictício',nasc:'1995-01-01',nome_mae:'Mãe fictícia do paciente',unidade:CURRENT_USER_PROFILE.unidade}});
     window.pacienteInternoTeste={id:'00000000-0000-4000-8000-000000000021',unidade:CURRENT_USER_PROFILE.unidade,nome:'Recém-nascido fictício na agenda',nascimento:'2026-11-27',cpf:null};
     const slots=[1,2].map(i=>({id:'slot-'+i,inicio:new Date(Date.now()+i*3600000).toISOString(),profissional:'Enfermeiro fictício',agenda_ubs:[]}));
     window.callsFixture=[];window.panelFixtureKey=crypto.randomUUID();
@@ -37,14 +39,28 @@ module.exports=async page=>{
       return {data:args.pedido};
     },from(table){
       const filters={};
-      const api={gte(){return api;},lt(){return api;},select(){return api;},eq(k,v){filters[k]=v;return api;},in(){return api;},lte(){return api;},or(){return api;},order(){return api;},
+      let writing=false,notePayload=null;
+      const api={gte(){return api;},lt(){return api;},select(){return api;},eq(k,v){filters[k]=v;return api;},in(){return api;},lte(){return api;},or(){return api;},order(){return api;},ilike(){return api;},
+        limit(){return Promise.resolve({data:[],error:null});},
         range(){const data=table==='agenda_ubs'?window.dadosTesteEquipe:table==='agenda_horarios'?slots:table==='acoes_ubs'?window.dosesTesteEquipe:[];
           return Promise.resolve({data:structuredClone(data.filter(row=>Object.entries(filters).every(([k,v])=>row[k]===undefined||row[k]===v))),error:null});},
         insert(data){pending={...data,versao:1,criado_em:new Date().toISOString()};
+          if(table==='agenda_ubs_informacoes'){writing=true;notePayload=data;return api;}
           if(data.paciente_id===window.pacienteInternoTeste.id)pending.identidade={...window.pacienteInternoTeste};
           return api;},
-        update(delta){pending={...window.dadosTesteEquipe[0],...delta,versao:window.dadosTesteEquipe[0].versao+1,...(delta.triagem?{triado_em:new Date().toISOString(),triado_profissional:'Profissional fictício da triagem'}:{})};return api;},
+        update(delta){
+          if(table==='agenda_ubs_informacoes'){writing=true;notePayload=delta;return api;}
+          pending={...window.dadosTesteEquipe[0],...delta,versao:window.dadosTesteEquipe[0].versao+1,...(delta.triagem?{triado_em:new Date().toISOString(),triado_profissional:'Profissional fictício da triagem'}:{})};return api;
+        },
         maybeSingle(){
+          if(table==='agenda_ubs_informacoes'){
+            const id=notePayload?.agenda_id||filters.agenda_id,previous=informacoesRecepcaoTeste.get(id);
+            if(!writing)return Promise.resolve({data:previous||null,error:null});
+            if(previous&&filters.versao!==previous.versao)return Promise.resolve({data:null,error:{code:'23505'}});
+            const result={texto:notePayload.texto,versao:(previous?.versao||0)+1};
+            informacoesRecepcaoTeste.set(id,result);
+            return Promise.resolve({data:result,error:null});
+          }
           if(table==='pacientes_sem_cpf')return Promise.resolve({data:window.pacienteInternoTeste,error:null});
           if(table==='acoes_ubs'){window.dosesTesteEquipe.push(pending);return Promise.resolve({data:{...pending},error:null});}
           window.dadosTesteEquipe=[pending];return Promise.resolve({data:{...pending},error:null});}};
@@ -52,13 +68,28 @@ module.exports=async page=>{
     go('equipe');
   });
   const root=page.locator('#equipe-painel');await root.getByText('Nova entrada',{exact:true}).click();
-  await root.getByLabel('CPF do paciente cadastrado').fill('00000000023');
+  const lookup=root.getByLabel('Buscar paciente',{exact:true});
+  const resultRow=root.locator('.agenda-identificacao').filter({hasText:'Paciente fictício'});
+  for(const query of ['Paciente ficticio','000.000.000-23','01/01/1995']){
+    await lookup.fill(query);
+    await resultRow.getByText('Mãe fictícia do paciente',{exact:true}).waitFor();
+    assert.match(await resultRow.innerText(),/01\/01\/1995/);
+  }
+  await resultRow.click();
   await root.getByLabel('Entrada',{exact:true}).selectOption('Agendado');
   await root.getByLabel('Agenda do profissional').selectOption('Enfermeiro fictício');
   await root.getByLabel('Horário disponível').selectOption('slot-1');
   await root.getByLabel('Motivo ou questão para a equipe').fill('Retorno simulado');
   await root.getByRole('button',{name:'Salvar',exact:true}).click();
   await root.getByText(/Enfermeiro fictício · Retorno simulado/).waitFor();
+  await root.getByRole('button',{name:'Informações',exact:true}).click();
+  const reception=root.getByLabel('Informações da recepção');
+  await reception.fill('Testes rápidos.');
+  await root.getByRole('button',{name:'Salvar informações'}).click();
+  await root.getByText('Informações salvas.',{exact:true}).waitFor();
+  await root.getByRole('button',{name:'Informações',exact:true}).click();
+  await root.getByRole('button',{name:'Informações',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.agenda-recepcao textarea')?.value==='Testes rápidos.');
   await root.getByText('Reagendar ou registrar falta',{exact:true}).click();
   const update=root.locator('article').filter({hasText:'Retorno simulado'});
   await update.getByLabel('Horário disponível').selectOption('slot-2');
@@ -69,13 +100,14 @@ module.exports=async page=>{
   await root.getByRole('button',{name:'Encerrados (1)'}).click();
   await root.getByText('Cancelado',{exact:true}).filter({visible:true}).first().waitFor();
   assert.equal(await root.getByText('Chamar para triagem',{exact:true}).count(),0);
-  await root.getByRole('button',{name:'Em aberto (0)'}).click();
+  await root.getByRole('button',{name:'Todos (1)'}).click();
   await root.getByText('Nova entrada',{exact:true}).click();
-  await root.getByLabel('CPF do paciente cadastrado').fill('00000000023');
+  await lookup.fill('00000000023');await resultRow.click();
   await root.getByLabel('Entrada',{exact:true}).selectOption('Agendado');
   await root.getByLabel('Horário disponível').selectOption('slot-2');
   await root.getByLabel('Motivo ou questão para a equipe').fill('Retorno simulado');
   await root.getByRole('button',{name:'Salvar',exact:true}).click();
+  await root.locator('article').filter({hasText:'Agendado'}).getByRole('button',{name:'Triagem',exact:true}).click();
   await root.getByRole('button',{name:'Registrar chegada'}).click();
   await root.getByText('Painel da sala de espera',{exact:true}).click();await root.getByRole('button',{name:'Preparar tela de chamadas'}).click();
   const href=await root.getByRole('link',{name:'Abrir painel'}).getAttribute('href');
@@ -106,7 +138,7 @@ module.exports=async page=>{
   assert.doesNotMatch(await monitor.locator('body').innerText(),/00000000023|Retorno simulado/);
   await root.getByRole('button',{name:'Iniciar triagem'}).click();
   await root.getByText('Em escuta',{exact:true}).waitFor();
-  await root.getByText('Registrar triagem',{exact:true}).click();
+  await root.getByText('Registrar triagem',{exact:true}).waitFor();
   await root.getByLabel('PA sistólica (mmHg)').fill('120');await root.getByLabel('PA diastólica (mmHg)').fill('80');
   await root.getByRole('button',{name:'Confirmar mudança'}).click();
   await root.getByText('Chamar para atendimento',{exact:true}).click();
@@ -156,12 +188,12 @@ module.exports=async page=>{
   const prontuario=page.locator('#pg-prontuario');
   await prontuario.getByRole('button',{name:'Agendar consulta',exact:true}).click();
   const id=await page.evaluate(()=>pacienteInternoTeste.id);
-  assert.equal(await root.getByLabel('Identificador interno do paciente').inputValue(),id);
+  assert.equal(await lookup.inputValue(),'Recém-nascido fictício na agenda');
   assert.equal(await root.getByLabel('Entrada',{exact:true}).inputValue(),'Agendado');
   await root.getByLabel('Entrada',{exact:true}).selectOption('Aguardando atendimento');
   await root.getByLabel('Motivo ou questão para a equipe').fill('Puericultura fictícia sem CPF');
   await root.getByRole('button',{name:'Salvar',exact:true}).click();
-  await root.getByRole('button',{name:'Recém-nascido fictício na agenda',exact:true}).click();
+  await root.locator('article').filter({hasText:'Recém-nascido fictício na agenda'}).getByRole('button',{name:'Prontuário completo'}).click();
   await prontuario.getByRole('button',{name:'Registrar vacina',exact:true}).click();
   assert.equal(await root.getByLabel('Identificador interno do paciente').inputValue(),id);
   await root.getByLabel('Origem').selectOption('Dose transcrita');

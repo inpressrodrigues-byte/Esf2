@@ -28,7 +28,8 @@ module.exports=async page=>{
   if(await page.locator('#clinical-safety-modal.open').isVisible()){
     await page.locator('#clinical-safety-accept').check();await page.locator('#clinical-safety-confirm').click();
   }
-  const agenda=page.locator('#equipe-painel'),filter=agenda.getByLabel('Profissional da agenda'),patient=agenda.getByRole('button',{name:'Pessoa de teste'});
+  const agenda=page.locator('#equipe-painel'),filter=agenda.getByLabel('Profissional da agenda');
+  const patient=agenda.locator('article').filter({hasText:'Pessoa de teste'}).getByRole('button',{name:'Prontuário completo'});
   await patient.first().waitFor();assert.equal(await patient.count(),2);
   await filter.selectOption('Profissional B');assert.equal(await patient.count(),1);
   await patient.click();

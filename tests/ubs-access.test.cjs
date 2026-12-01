@@ -237,6 +237,35 @@ test('Identificação interna permite atendimento sem CPF e preserva o vínculo 
  });
  await as('blocked',async()=>assert.equal((await db.query('select id from pacientes_sem_cpf')).rows.length,0));
 });
+test('Informações da recepção respeitam a UBS, a revisão e o encerramento da agenda',async()=>{
+ const migration=fs.readFileSync(require('node:path').join(__dirname,'../supabase/migrations/202612020001_informacoes_recepcao.sql'),'utf8');
+ await db.exec(migration);
+ let id;
+ await as('a',async()=>{
+   const p=(await db.query("insert into pacientes_sem_cpf (unidade,nome) values($1,'Paciente fictício da recepção') returning id",[A])).rows[0].id;
+   id=(await db.query("insert into agenda_ubs(unidade,paciente_id,estado,profissional,motivo) values($1,$2,'Aguardando atendimento','Profissional A','Agendamento fictício') returning id",[A,p])).rows[0].id;
+   const note=(await db.query("insert into agenda_ubs_informacoes(agenda_id,texto) values($1,'Testes rápidos') returning versao,atualizado_por",[id])).rows[0];
+   assert.deepEqual(note,{versao:1,atualizado_por:ids.a});
+   await assert.rejects(db.query("update agenda_ubs_informacoes set versao=9 where agenda_id=$1",[id]),/permission denied/i);
+   await assert.rejects(db.query("update agenda_ubs_informacoes set texto=repeat('a',501) where agenda_id=$1",[id]),/check constraint/i);
+ });
+ await as('colega',async()=>{
+   const edit=(await db.query("update agenda_ubs_informacoes set texto='Pré-natal' where agenda_id=$1 and versao=1 returning versao,atualizado_por",[id])).rows[0];
+   assert.deepEqual(edit,{versao:2,atualizado_por:ids.colega});
+   assert.equal((await db.query("update agenda_ubs_informacoes set texto='Concorrente' where agenda_id=$1 and versao=1 returning texto",[id])).rows.length,0);
+ });
+ for(const who of ['b','blocked','none'])await as(who,async()=>{
+   assert.equal((await db.query("select texto from agenda_ubs_informacoes where agenda_id=$1",[id])).rows.length,0);
+   await assert.rejects(db.query("insert into agenda_ubs_informacoes(agenda_id,texto) values($1,'Sem acesso')",[id]),/row-level/i);
+ });
+ await as('anon',async()=>assert.rejects(db.query('select texto from agenda_ubs_informacoes'),/permission denied/i));
+ await as('a',async()=>{
+   await db.query("update agenda_ubs set estado='Cancelado' where id=$1",[id]);
+   assert.equal((await db.query("update agenda_ubs_informacoes set texto='Alteração tardia' where agenda_id=$1 returning texto",[id])).rows.length,0);
+   assert.equal((await db.query("select texto from agenda_ubs_informacoes where agenda_id=$1",[id])).rows[0].texto,'Pré-natal');
+ });
+ await db.query("select set_config('request.jwt.claim.sub','',false)");
+});
 test('Consultório particular mantém pacientes e agenda restritos ao local e à administração',async()=>{
  await db.exec("alter table unidades_saude_toledo add column codigo text,add column grupo text default 'Rede pública',add column fonte text; grant select on unidades_saude_toledo to authenticated;");
  await db.exec(fs.readFileSync(require('node:path').join(__dirname,'../supabase/migrations/202611170001_consultorios_particulares.sql'),'utf8'));

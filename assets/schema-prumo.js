@@ -24,7 +24,7 @@
       ['42P01', 'PGRST200', 'PGRST205'].includes(error?.code) && mentions(error, 'pacientes_sem_cpf');
   }
 
-  const legacy = '*,pacientes(nome:dados->>nome)';
+  const legacy = '*,pacientes(nome:dados->>nome,nasc:dados->>nasc)';
   const extended = legacy + ',identidade:pacientes_sem_cpf(nome,nascimento,nome_mae,cns,cpf)';
 
   async function readWithIdentity(read, supported) {
