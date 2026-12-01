@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <title>Agenda de teste · PRUMO APS</title>
+  <link rel="stylesheet" href="assets/chamador.css">
+  <link rel="stylesheet" href="assets/prumo.css">
+  <link rel="stylesheet" href="assets/agenda-teste.css">
+  <script defer src="assets/schema-prumo.js"></script>
+  <script defer src="assets/agenda-clinica.js"></script>
+  <script defer src="assets/equipe.js"></script>
+  <script defer src="assets/agenda-teste.js"></script>
+</head>
+<body>
+  <header class="topo">
+    <a href="./">PRUMO APS</a>
+    <span>Ambiente de teste</span>
+  </header>
+  <main>
+    <h1>Agenda de teste</h1>
+    <p class="intro">Pratique o fluxo da agenda com os cadastros fictícios abaixo. Use apenas dados fictícios. Os registros ficam nesta aba.</p>
+    <section class="pacientes card" aria-labelledby="pacientes-titulo">
+      <div class="pacientes-topo">
+        <h2 id="pacientes-titulo">Pacientes fictícios</h2>
+        <button type="button" class="btn btn-s" id="novo-paciente">Criar paciente fictício</button>
+      </div>
+      <ul id="pacientes"></ul>
+      <p id="teste-status" role="status"></p>
+    </section>
+    <section class="pg on" id="pg-equipe" aria-labelledby="agenda-titulo">
+      <h2 id="agenda-titulo">Agenda e fila</h2>
+      <p class="intro">Hoje abre por padrão. Se o dia estiver sem vagas, escolha amanhã em <strong>Dia da vaga</strong>.</p>
+      <div id="equipe-painel"></div>
+    </section>
+  </main>
+  <dialog id="teste-dialogo" aria-labelledby="dialogo-titulo">
+    <h2 id="dialogo-titulo"></h2>
+    <div id="dialogo-conteudo"></div>
+    <div class="dialogo-acoes">
+      <button type="button" class="btn btn-s" id="dialogo-fechar">Fechar</button>
+      <button type="button" class="btn btn-p" id="dialogo-confirmar" hidden></button>
+    </div>
+  </dialog>
+</body>
+</html>
